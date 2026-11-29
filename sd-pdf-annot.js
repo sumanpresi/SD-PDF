@@ -439,9 +439,57 @@
     if (!b) return;
     setTimeout(() => { if (state.cursorTool === 'sign' && state.activePanel !== 'sign') { state.activePanel = 'sign'; renderReaderHeader(); renderToolPanel(); } }, 0);
   });
+  // Tapping the tool that is already on turns it off (back to the pointer)
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest && ev.target.closest('.quick-tool-btn[data-cursor]');
+    if (!btn) return;
+    const tool = btn.dataset.cursor;
+    if (tool === 'text' || tool === 'erase' || tool === 'select') return;   // these handle their own toggling
+    if (state.cursorTool === tool) {
+      ev.stopImmediatePropagation(); ev.preventDefault();
+      state.cursorTool = 'select';
+      renderReaderHeader(); renderQuickTools(); renderPages();
+    }
+  }, true);
+
+  // The Edit panel no longer repeats the toolbar's tools (which made one tool look selected twice).
+  const TOOL_GUIDE = [
+    ['select', 'mouse-pointer-2', 'Pointer', 'Scroll, select, tap links and form fields'],
+    ['text', 'type', 'Edit / Add Text', 'Tap text to change it, or empty space to type'],
+    ['highlight', 'highlighter', 'Highlight', 'Drag across words; pick the colour in the box'],
+    ['draw', 'pencil', 'Draw', 'Freehand pen; colour and thickness in the box'],
+    ['erase', 'eraser', 'Eraser', 'Rub out any part of a drawing or highlight'],
+    ['comment', 'message-square-plus', 'Comment', 'Tap the page to add a note'],
+    ['sign', 'pen-tool', 'Sign', 'Place your signature'],
+    ['redact', 'square-slash', 'Redact', 'Black out private text permanently']
+  ];
+  function pickTool(tool) {
+    // On phones the panel covers the page: close it so the tool can be used straight away
+    if (window.innerWidth < 768 && state.activePanel) { state.activePanel = null; renderReaderHeader(); renderToolPanel(); }
+    const btn = document.querySelector(`.quick-tool-btn[data-cursor="${tool}"]`);
+    if (state.cursorTool === tool) return;
+    if (btn) btn.click(); else { state.cursorTool = tool; renderReaderHeader(); renderQuickTools(); renderPages(); }
+  }
+
   const prevPanel = renderToolPanel;
   renderToolPanel = function () {
     prevPanel.apply(this, arguments);
+    if (state.activePanel === 'edit') {
+      const body = $('tool-panel-body'); if (!body) return;
+      const doc = getActiveDoc();
+      body.innerHTML = `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">All editing tools are in the <b>toolbar on the left of the page</b>. The tool that is on is shown in blue there. Tap it again to turn it off.</div>
+        <div class="space-y-1">${TOOL_GUIDE.map(([t, ic, n, d]) => `<button data-guide="${t}" class="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-slate-100 text-left"><span class="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0"><i data-lucide="${ic}" class="w-4 h-4"></i></span><span class="min-w-0"><span class="block font-semibold text-xs text-slate-900">${n}</span><span class="block text-[11px] text-slate-500">${d}</span></span></button>`).join('')}</div>
+        <button id="pl-clear-page" class="w-full py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold">Clear all marks on page ${state.currentPage + 1}</button>`;
+      body.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => pickTool(b.dataset.guide));
+      $('pl-clear-page').onclick = () => {
+        const pg = doc.pages[state.currentPage]; if (!pg) return;
+        if (!(pg.annotations || []).length) { showToast('No marks on this page'); return; }
+        if (!confirm(`Remove all highlights, drawings, notes and signatures on page ${state.currentPage + 1}?`)) return;
+        pg.annotations = []; schedulePersist(); renderPages(); showToast('Page marks cleared');
+      };
+      icons();
+      return;
+    }
     if (state.activePanel !== 'sign') return;
     const list = $('saved-sigs-list'); if (!list) return;
     const body = $('tool-panel-body');
