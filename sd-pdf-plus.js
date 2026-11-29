@@ -44,10 +44,22 @@
     const bytes = await buildRealPdfBytes(doc);
     return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   }
-  async function openBytes(bytes, name) {
+  async function openBytes(bytes, name, fromDoc) {
+    const link = fromDoc && window.sdpdfDrive && window.sdpdfDrive.driveMap[fromDoc.id];
+    if (link) name = link.name;                       // edited Drive file keeps its Drive name
     const file = new File([bytes], name.endsWith('.pdf') ? name : name + '.pdf', { type: 'application/pdf' });
+    const before = state.docs[0] && state.docs[0].id;
     await handleLocalPdfUpload(file);
-    return state.docs[0];
+    const d = state.docs[0];
+    if (link && d && d.id !== before) {
+      // The edited version replaces the old tab and keeps saving to the same Drive file
+      window.sdpdfDrive.driveMap[d.id] = { ...link, fp: '' };
+      delete window.sdpdfDrive.driveMap[fromDoc.id]; window.sdpdfDrive.saveMap();
+      state.openTabIds = state.openTabIds.filter(id => id !== fromDoc.id);
+      renderAll();
+      if (window.sdpdfDriveSync) window.sdpdfDriveSync.check(true);
+    }
+    return d;
   }
   const baseName = (doc) => doc.name.replace(/\.pdf$/i, '');
   function parseRanges(text, max) {
@@ -248,13 +260,124 @@
   try { const t = JSON.parse(sessionStorage.getItem('sdpdf.gtoken') || 'null'); if (t && t.e > Date.now() && t.c === cfg.clientId) { drive.token = t.t; drive.expires = t.e; } else sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {}
 
   async function openFromDrive(file) {
-    showToast(`Downloading ${file.name} from Drive…`);
+    // Already open and unchanged in Drive? Just switch to it.
+    const existing = Object.keys(drive.driveMap).find(id => drive.driveMap[id].id === file.id && state.docs.some(d => d.id === id));
+    if (existing) {
+      const m = drive.driveMap[existing];
+      if (!file.modifiedTime || !m.mt || m.mt === file.modifiedTime || m.mine === file.modifiedTime) {
+        state.activePanel = null; openDocument(existing); return;
+      }
+      // Changed in Drive since it was opened here: replace the local copy with the newer one
+      delete drive.driveMap[existing]; drive.saveMap();
+      state.openTabIds = state.openTabIds.filter(id => id !== existing);
+      state.docs = state.docs.filter(d => d.id !== existing);
+    }
+    showToast(`Opening ${file.name} from Drive…`);
     const bytes = await drive.download(file.id);
+    state.activePanel = null;                         // go straight to the document
     const before = state.docs[0] && state.docs[0].id;
-    await openBytes(bytes, file.name);
+    const fileObj = new File([bytes], file.name, { type: 'application/pdf' });
+    await handleLocalPdfUpload(fileObj);
     const d = state.docs[0];
-    if (d && d.id !== before) { drive.driveMap[d.id] = { id: file.id, name: file.name }; drive.saveMap(); }
+    if (d && d.id !== before) {
+      drive.driveMap[d.id] = { id: file.id, name: file.name, mt: file.modifiedTime || '', fp: driveSync.fingerprint(d) };
+      drive.saveMap(); renderAll();
+      // Re-take the baseline once the first render has settled (form fields etc.), so merely opening never re-uploads
+      setTimeout(() => { const m = drive.driveMap[d.id]; if (m && !driveSync.dirtySince(d)) { m.fp = driveSync.fingerprint(d); drive.saveMap(); } }, 1500);
+    }
   }
+
+  // =====================================================================
+  // DRIVE AUTO-SAVE — edits to a PDF opened from Drive are written back to the same file
+  // =====================================================================
+  const driveSync = (() => {
+    let timer = null, busyNow = false, again = false, status = {};   // docId -> 'saving' | 'saved' | 'error' | 'signin'
+    const on = () => LS.get('driveAutoSave', '1') === '1';
+    function hash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + ':' + str.length; }
+    function fingerprint(d) {
+      try {
+        return hash(JSON.stringify({
+          p: d.pages.map(p => [p.id, p.rotation, p.annotations, p.sourcePdfDocId, p.sourcePageNumber]),
+          c: d.comments, f: state.formValues[d.id] || null, m: d.metadata, b: d.bookmarks, s: d.sizeLabel, t: d.textEdits || null
+        }));
+      } catch (e) { return ''; }
+    }
+    function badge() {
+      let b = $('pl-drive-sync');
+      const anchor = $('pl-save-state') || $('btn-toggle-search');
+      if (!b && anchor) {
+        b = document.createElement('button'); b.id = 'pl-drive-sync';
+        b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap flex items-center gap-1';
+        b.onclick = () => { const d = getActiveDoc(); if (status[d.id] === 'signin' || status[d.id] === 'error') saveNow(d, true); };
+        anchor.parentNode.insertBefore(b, anchor);
+      }
+      if (!b) return;
+      let d; try { d = state.view === 'reader' ? getActiveDoc() : null; } catch (e) { d = null; }
+      const link = d && drive.driveMap[d.id];
+      if (!link) { b.style.display = 'none'; return; }
+      b.style.display = '';
+      const st = status[d.id] || 'saved';
+      const look = {
+        saving: ['☁ Saving…', 'bg-blue-50 text-blue-700'],
+        saved: ['☁ In Drive', 'text-green-700'],
+        error: ['☁ Not saved — tap to retry', 'bg-rose-100 text-rose-800'],
+        signin: ['☁ Tap to save to Drive', 'bg-amber-100 text-amber-900'],
+        off: ['☁ Auto-save off', 'text-slate-500']
+      }[on() ? st : (st === 'saving' ? st : 'off')];
+      b.textContent = look[0];
+      b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap ' + look[1];
+      b.title = 'Linked to Google Drive: ' + link.name;
+    }
+    async function saveNow(d, userTap) {
+      const link = drive.driveMap[d.id]; if (!link) return;
+      if (!navigator.onLine) { status[d.id] = 'error'; badge(); return; }
+      if (!drive.signedIn() && !userTap) { status[d.id] = 'signin'; badge(); return; }   // sign-in pop-ups need a tap
+      status[d.id] = 'saving'; badge();
+      try {
+        const fp = fingerprint(d);
+        const bytes = await currentBytes(d);
+        const r = await drive.upload(bytes, link.name, link.id);
+        let mt = '';
+        try { mt = (await (await drive.api(`files/${link.id}?fields=modifiedTime&supportsAllDrives=true`)).json()).modifiedTime || ''; } catch (e) {}
+        drive.driveMap[d.id] = { ...link, name: (r && r.name) || link.name, fp, mt, mine: mt };
+        drive.saveMap();
+        status[d.id] = 'saved';
+      } catch (e) {
+        status[d.id] = drive.signedIn() ? 'error' : 'signin';
+        if (userTap) showToast('Drive save failed: ' + e.message, 'error');
+      }
+      badge();
+    }
+    async function run() {
+      if (busyNow) { again = true; return; }
+      busyNow = true;
+      try {
+        for (const d of state.docs) {
+          const link = drive.driveMap[d.id]; if (!link) continue;
+          if (link.fp === undefined || (link.fp && fingerprint(d) === link.fp)) continue;
+          await saveNow(d, false);
+        }
+      } finally { busyNow = false; }
+      if (again) { again = false; check(); }
+    }
+    function check(soon) {
+      badge();
+      if (!on() || !Object.keys(drive.driveMap).length) return;
+      clearTimeout(timer); timer = setTimeout(run, soon ? 300 : 2500);
+    }
+    // Every change in SD-PDF goes through schedulePersist: use it as the "something changed" signal
+    try { const prev = schedulePersist; schedulePersist = function () { const r = prev.apply(this, arguments); check(); return r; }; } catch (e) {}
+    try { const prevRA = renderAll; renderAll = function () { const r = prevRA.apply(this, arguments); badge(); return r; }; } catch (e) {}
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && on()) { clearTimeout(timer); run(); } });
+    window.addEventListener('online', () => check(true));
+    let userEdits = {};   // docId -> true once the person has tapped/typed in the reader
+    document.addEventListener('pointerdown', (e) => { try { if (e.target.closest && e.target.closest('#pdf-viewport, #tool-panel, #floating-quick-tools')) userEdits[getActiveDoc().id] = true; } catch (er) {} }, true);
+    const dirtySince = (d) => !!userEdits[d.id];
+    // Links made before auto-save existed: take today's state as the starting point
+    setTimeout(() => { let ch = false; Object.keys(drive.driveMap).forEach(id => { const d = state.docs.find(x => x.id === id); if (d && drive.driveMap[id].fp === undefined) { drive.driveMap[id].fp = fingerprint(d); ch = true; } }); if (ch) drive.saveMap(); badge(); }, 2500);
+    return { fingerprint, check, badge, saveNow, on, dirtySince };
+  })();
+  window.sdpdfDriveSync = driveSync;
 
   PANELS.drive = (body, doc) => {
     if (!navigator.onLine) { body.innerHTML = ui.note('You are offline. Google Drive needs the internet — connect and open this again. Everything else in SD-PDF works offline.', 'amber'); return; }
@@ -272,11 +395,12 @@
       <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
         <div class="text-[10px] font-bold uppercase text-slate-400">Current document</div>
         <div class="font-semibold text-xs truncate">${esc(doc.name)}</div>
-        ${linked ? `<div class="text-[11px] text-green-700">Opened from Drive: ${esc(linked.name)}</div>` : ''}
+        ${linked ? `<div class="text-[11px] text-green-700 leading-relaxed">This is <strong>${esc(linked.name)}</strong> from your Drive. ${driveSync.on() ? 'Every change is saved to this same Drive file automatically — no copies.' : 'Auto-save is off: tap “Save to Drive now”.'}</div>
         <div class="grid grid-cols-2 gap-2">
-          <button id="pl-drive-save-copy" class="py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">Save copy to Drive</button>
-          <button id="pl-drive-save-over" ${linked ? '' : 'disabled'} class="py-2 rounded-lg border border-slate-300 text-xs font-bold disabled:opacity-40">Update original</button>
-        </div>
+          <button id="pl-drive-save-over" class="py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">Save to Drive now</button>
+          <button id="pl-drive-auto" class="py-2 rounded-lg border border-slate-300 text-xs font-bold">Auto-save: ${driveSync.on() ? 'On' : 'Off'}</button>
+        </div>` : `<div class="text-[11px] text-slate-500">This PDF is on your phone, not in Drive.</div>
+        <button id="pl-drive-save-copy" class="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">Upload to Drive</button>`}
       </div>
       <div class="relative"><i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i><input id="pl-drive-q" placeholder="Search PDFs in your Drive…" class="w-full pl-9 pr-3 py-2 text-xs bg-slate-100 rounded-xl outline-none focus:bg-white" /></div>
       <div id="pl-drive-list" class="space-y-1.5"><div class="text-xs text-slate-500">${drive.signedIn() ? 'Loading…' : 'Sign in to see your PDFs.'}</div></div>
@@ -309,18 +433,17 @@
     if (drive.signedIn()) { load(); drive.whoami().then(u => { const s = $('pl-drive-account'); if (s) s.querySelector('span').textContent = 'Connected: ' + u.emailAddress; }).catch(() => {}); }
     let t; $('pl-drive-q').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); load(); }, 350); });
     $('pl-drive-more').onclick = () => load(true);
-    $('pl-drive-save-copy').onclick = async (e) => {
+    if ($('pl-drive-save-copy')) $('pl-drive-save-copy').onclick = async (e) => {
       const done = busy(e.currentTarget, 'Uploading…');
-      try { const bytes = await currentBytes(doc); const r = await drive.upload(bytes, doc.name); drive.driveMap[doc.id] = { id: r.id, name: r.name }; drive.saveMap(); showToast(`Saved to Drive › SD-PDF › ${r.name}`, 'success'); renderToolPanel(); }
+      try { const bytes = await currentBytes(doc); const r = await drive.upload(bytes, doc.name); drive.driveMap[doc.id] = { id: r.id, name: r.name, fp: driveSync.fingerprint(doc) }; drive.saveMap(); showToast(`Uploaded to Drive › SD-PDF › ${r.name}. Changes now save there automatically.`, 'success'); renderToolPanel(); driveSync.badge(); }
       catch (err) { showToast(err.message, 'error'); } finally { done(); }
     };
-    $('pl-drive-save-over').onclick = async (e) => {
-      if (!linked) return;
-      if (!confirm(`Replace "${linked.name}" in Google Drive with this edited version? Drive keeps the old version in its version history.`)) return;
-      const done = busy(e.currentTarget, 'Updating…');
-      try { const bytes = await currentBytes(doc); await drive.upload(bytes, linked.name, linked.id); showToast('Original updated in Drive', 'success'); }
-      catch (err) { showToast(err.message, 'error'); } finally { done(); }
+    if ($('pl-drive-save-over')) $('pl-drive-save-over').onclick = async (e) => {
+      const done = busy(e.currentTarget, 'Saving…');
+      try { await driveSync.saveNow(doc, true); if (drive.driveMap[doc.id] && drive.driveMap[doc.id].mine) showToast('Saved to Drive', 'success'); }
+      finally { done(); }
     };
+    if ($('pl-drive-auto')) $('pl-drive-auto').onclick = () => { LS.set('driveAutoSave', driveSync.on() ? '0' : '1'); showToast(driveSync.on() ? 'Drive auto-save on' : 'Drive auto-save off'); renderToolPanel(); driveSync.check(true); };
   };
 
   // =====================================================================
@@ -568,7 +691,7 @@
         const pos = $('pl-in-pos').value;
         let at = pos === 'start' ? 0 : pos === 'after' ? state.currentPage + 1 : main.getPageCount();
         copied.forEach(p => main.insertPage(at++, p));
-        await openBytes(await main.save(), baseName(doc) + '_inserted.pdf');
+        await openBytes(await main.save(), baseName(doc) + '_inserted.pdf', doc);
         showToast(`Inserted ${copied.length} page(s)`, 'success');
       } catch (err) { showToast(err.message, 'error'); } finally { done(); }
     };
@@ -594,7 +717,7 @@
     const ctx = { lib, total: pages.length, fonts: {} };
     ctx.font = async (name) => ctx.fonts[name] || (ctx.fonts[name] = await lib.embedFont(PDFLib.StandardFonts[name]));
     for (const i of sel) await fn(pages[i], i, ctx);
-    await openBytes(await lib.save(), `${baseName(doc)}_${suffix}.pdf`);
+    await openBytes(await lib.save(), `${baseName(doc)}_${suffix}.pdf`, doc);
   }
 
   // ---------- Crop ----------
@@ -778,8 +901,8 @@
         const lib = await PDFLib.PDFDocument.load(await currentBytes(doc), { ignoreEncryption: true });
         lib.setTitle($('pl-pr-title').value); lib.setAuthor($('pl-pr-author').value); lib.setSubject($('pl-pr-subject').value);
         lib.setKeywords($('pl-pr-keys').value.split(',').map(s => s.trim()).filter(Boolean)); lib.setModificationDate(new Date()); lib.setProducer('SD-PDF');
-        await openBytes(await lib.save(), doc.name);
-        showToast('Properties saved (opened as updated copy)', 'success');
+        await openBytes(await lib.save(), doc.name, doc);
+        showToast(window.sdpdfDrive && window.sdpdfDrive.driveMap[getActiveDoc().id] ? 'Properties saved' : 'Properties saved (opened as updated copy)', 'success');
       } catch (err) { showToast(err.message, 'error'); } finally { done(); }
     };
   };

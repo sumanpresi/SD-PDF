@@ -7,7 +7,7 @@
  */
 (function () {
   'use strict';
-  const APP_VERSION = 'v27';
+  const APP_VERSION = 'v28';
   window.SDPDF_VERSION = APP_VERSION;
 
   const $ = (id) => document.getElementById(id);
@@ -306,6 +306,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           ${signed ? btn('sd-acc-switch', 'Switch account', 'slate', 'repeat') + btn('sd-acc-out', 'Sign out', 'rose', 'log-out') : btn('sd-acc-in', 'Sign in with Google', 'green', 'log-in')}
         </div>
+        ${row('Auto-save Drive files', toggle('sd-acc-auto', LS.get('driveAutoSave', '1') === '1'), 'PDFs opened from Drive save every change back to the same Drive file — no extra copies.')}
         <p class="text-[11px] text-slate-500 leading-relaxed">SD-PDF only asks Google for Drive access. The sign-in lasts about an hour and is kept for this window only; nothing is sent anywhere else.</p>`,
         'Used for Google Drive (open, save a copy, update the original).') +
       card('Google sign-in setup (advanced)', `
@@ -329,6 +330,7 @@
       toast('Signed out of Google'); refresh();
     };
     if (signed && !u && drive) drive.whoami().then(() => { if (current === 'account' && !$('sd-settings').classList.contains('hidden')) refresh(); }).catch(() => {});
+    $('sd-acc-auto').onclick = () => { LS.set('driveAutoSave', LS.get('driveAutoSave', '1') === '1' ? '0' : '1'); try { window.sdpdfDriveSync && window.sdpdfDriveSync.check(true); } catch (e) {} refresh(); };
     $('sd-acc-cid-save').onclick = () => {
       const v = $('sd-acc-cid').value.trim();
       if (v && !/\.apps\.googleusercontent\.com$/.test(v)) return toast('That does not look like a Google OAuth Client ID', 'error');
