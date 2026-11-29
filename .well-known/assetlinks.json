@@ -1,12 +1,17 @@
-[{
-  "relation": ["delegate_permission/common.handle_all_urls"],
-  "target": {
-    "namespace": "android_app",
-    "package_name": "com.sumanpresi.sdpdf",
-    "sha256_cert_fingerprints": [
-      "69:D9:A4:42:C6:B9:92:7F:FC:32:D8:9F:1A:39:97:26:8D:47:52:F5:68:79:63:F7:FC:AD:2B:02:27:C5:FC:7B",
-      "68:B3:54:0B:AA:5F:B3:82:E2:5F:02:90:1E:B3:3D:E8:F1:61:22:AA:E5:07:D6:9A:D1:E2:49:80:B3:26:75:6A",
-      "EB:46:28:42:A6:F1:E7:75:F0:6A:8E:C6:2D:0B:9B:F1:52:50:DA:01:6C:4F:9C:E7:22:1F:AD:64:07:69:1D:72"
-    ]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sumanpresi.sdpdf",
+      "sha256_cert_fingerprints": [
+        "DC:43:BB:F2:86:C1:C7:BA:14:99:66:38:3A:01:7C:2C:81:BF:D1:80:C2:8B:83:EE:0D:83:92:64:FA:0E:AF:BB",
+        "69:D9:A4:42:C6:B9:92:7F:FC:32:D8:9F:1A:39:97:26:8D:47:52:F5:68:79:63:F7:FC:AD:2B:02:27:C5:FC:7B",
+        "68:B3:54:0B:AA:5F:B3:82:E2:5F:02:90:1E:B3:3D:E8:F1:61:22:AA:E5:07:D6:9A:D1:E2:49:80:B3:26:75:6A",
+        "EB:46:28:42:A6:F1:E7:75:F0:6A:8E:C6:2D:0B:9B:F1:52:50:DA:01:6C:4F:9C:E7:22:1F:AD:64:07:69:1D:72"
+      ]
+    }
   }
-}]
+]
