@@ -7,7 +7,7 @@
  */
 (function () {
   'use strict';
-  const APP_VERSION = 'v25';
+  const APP_VERSION = 'v26';
   window.SDPDF_VERSION = APP_VERSION;
 
   const $ = (id) => document.getElementById(id);
@@ -310,6 +310,7 @@
         'Used for Google Drive (open, save a copy, update the original).') +
       card('Google sign-in setup (advanced)', `
         <label class="block text-xs font-semibold text-slate-700 space-y-1"><span>OAuth Client ID</span>${input('sd-acc-cid', cfg.clientId || '')}</label>
+        ${(cfg.clientId || '') === (window.SDPDF_GOOGLE_CLIENT_ID || '') ? '<div class="text-[11px] font-semibold text-emerald-700">Using the built-in SD-PDF sign-in ✓</div>' : '<div class="text-[11px] font-semibold text-amber-700">Using a different Client ID. If Google says “Error 400: origin_mismatch”, tap “Use default”.</div>'}
         <p class="text-[11px] text-slate-500 leading-relaxed">From Google Cloud › APIs &amp; Services › Credentials (Web client) in your <strong>SD-PDF</strong> project. This site's address must be in its Authorized JavaScript origins. Leave as is unless you know you need to change it.</p>
         <div class="grid grid-cols-2 gap-2">${btn('sd-acc-cid-save', 'Save', 'blue', 'save')}${btn('sd-acc-cid-reset', 'Use default', 'slate', 'rotate-ccw')}</div>`);
 
@@ -321,7 +322,7 @@
       catch (e) { toast(e.message || 'Sign-in failed', 'error'); }
     };
     if ($('sd-acc-in')) $('sd-acc-in').onclick = () => signIn('select_account');
-    if ($('sd-acc-switch')) $('sd-acc-switch').onclick = () => { drive.token = null; drive.user = null; try { sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {} signIn('select_account'); };
+    if ($('sd-acc-switch')) $('sd-acc-switch').onclick = () => { drive.token = null; drive.user = null; LS.set('googleHint', ''); try { sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {} signIn('select_account'); };
     if ($('sd-acc-out')) $('sd-acc-out').onclick = () => {
       try { google.accounts.oauth2.revoke(drive.token, () => {}); } catch (e) {}
       drive.token = null; drive.user = null; try { sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {}

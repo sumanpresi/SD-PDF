@@ -16,6 +16,9 @@
   };
   // Moved from the shared LifePilot sign-in setup to SD-PDF's own: forget the old saved client ID
   try { if (localStorage.getItem('sdpdf.googleClientId') === '802821811865-n3l99l05scl1k2pv3bs2uctrd129p7k8.apps.googleusercontent.com') { localStorage.removeItem('sdpdf.googleClientId'); sessionStorage.removeItem('sdpdf.gtoken'); } } catch (e) {}
+  // One-time: drop any older custom Client ID saved on this device; the built-in SD-PDF one is
+  // the one registered for https://sd-pdf.vercel.app (an old one causes "Error 400: origin_mismatch").
+  try { if (!localStorage.getItem('sdpdf.cidReset1')) { const c = localStorage.getItem('sdpdf.googleClientId'); if (c && c !== DEFAULT_GOOGLE_CLIENT_ID) { localStorage.removeItem('sdpdf.googleClientId'); sessionStorage.removeItem('sdpdf.gtoken'); } localStorage.setItem('sdpdf.cidReset1', '1'); } } catch (e) {}
   const cfg = {
     get clientId() { return LS.get('googleClientId', DEFAULT_GOOGLE_CLIENT_ID); },
     get geminiKey() { return LS.get('geminiKey', ''); },
@@ -175,6 +178,7 @@
         this.tokenClient = google.accounts.oauth2.initTokenClient({
           client_id: cfg.clientId,
           scope: 'https://www.googleapis.com/auth/drive openid email',
+          ...(LS.get('googleHint', '') ? { login_hint: LS.get('googleHint', '') } : {}),
           callback: (resp) => {
             if (resp.error) { reject(new Error(resp.error_description || resp.error)); return; }
             this.token = resp.access_token; this.expires = Date.now() + (resp.expires_in || 3600) * 1000;
@@ -197,7 +201,9 @@
     },
     async whoami() {
       const r = await this.api('about?fields=user(emailAddress,displayName)');
-      this.user = (await r.json()).user; return this.user;
+      this.user = (await r.json()).user;
+      if (this.user && this.user.emailAddress) LS.set('googleHint', this.user.emailAddress);   // pre-select this account next time
+      return this.user;
     },
     async list(query, pageToken) {
       let q = "mimeType='application/pdf' and trashed=false";
@@ -297,7 +303,7 @@
       } catch (e) { listEl.innerHTML = ui.note(esc(e.message), 'rose'); }
     }
     $('pl-drive-signin').onclick = async () => {
-      try { await drive.ensureToken(drive.signedIn() ? 'select_account' : ''); if (drive.signedIn()) { drive.token = drive.token; } const u = await drive.whoami(); $('pl-drive-account').querySelector('span').textContent = 'Connected: ' + (u.emailAddress || ''); load(); }
+      try { await drive.ensureToken('select_account'); if (drive.signedIn()) { drive.token = drive.token; } const u = await drive.whoami(); $('pl-drive-account').querySelector('span').textContent = 'Connected: ' + (u.emailAddress || ''); load(); }
       catch (e) { showToast(e.message, 'error'); }
     };
     if (drive.signedIn()) { load(); drive.whoami().then(u => { const s = $('pl-drive-account'); if (s) s.querySelector('span').textContent = 'Connected: ' + u.emailAddress; }).catch(() => {}); }
