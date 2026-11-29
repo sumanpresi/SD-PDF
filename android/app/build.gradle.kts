@@ -14,11 +14,27 @@ android {
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
+    // Permanent signing key, written by the workflow from the SDPDF_KEYSTORE_B64 / _PASSWORD secrets.
+    // Same key every build, so new APKs install over the old app.
+    val ksPassword = System.getenv("SDPDF_KEYSTORE_PASSWORD")
+    if (!ksPassword.isNullOrEmpty() && rootProject.file("sdpdf-signing.p12").exists()) {
+        signingConfigs {
+            create("sdpdf") {
+                storeFile = rootProject.file("sdpdf-signing.p12")
+                storeType = "pkcs12"
+                storePassword = ksPassword
+                keyAlias = "sdpdf"
+                keyPassword = ksPassword
+            }
+        }
+    }
+
     buildTypes {
         // The build server signs with its own debug key (kept between builds by the
         // workflow's cache). No signing secrets are stored in this public repo.
         debug {
             isMinifyEnabled = false
+            signingConfigs.findByName("sdpdf")?.let { signingConfig = it }
         }
     }
 

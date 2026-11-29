@@ -3,3 +3,8 @@
 android/.gradle/
 android/build/
 android/app/build/
+
+# signing key is supplied by GitHub secrets, never committed
+*.p12
+*.jks
+*.keystore

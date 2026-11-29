@@ -45,7 +45,18 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build the APK
+        env:
+          SDPDF_KEYSTORE_B64: ${{ secrets.SDPDF_KEYSTORE_B64 }}
+          SDPDF_KEYSTORE_PASSWORD: ${{ secrets.SDPDF_KEYSTORE_PASSWORD }}
         run: |
+          # Permanent signing key from the repo secrets (never stored in the repo), so every APK
+          # installs over the previous one.
+          if [ -n "$SDPDF_KEYSTORE_B64" ] && [ -n "$SDPDF_KEYSTORE_PASSWORD" ]; then
+            echo "$SDPDF_KEYSTORE_B64" | base64 -d > sdpdf-signing.p12
+          else
+            unset SDPDF_KEYSTORE_PASSWORD
+            echo "::warning title=Signing::SDPDF_KEYSTORE_B64 / SDPDF_KEYSTORE_PASSWORD secrets are not set - using a temporary key; this APK will not install over the previous one."
+          fi
           set -o pipefail
           gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log
           cp app/build/outputs/apk/debug/app-debug.apk SD-PDF.apk
