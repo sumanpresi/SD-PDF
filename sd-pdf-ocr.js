@@ -35,6 +35,62 @@
     workerLang = lang; return worker;
   }
 
+
+  // ------------------------------------------------------------------ reading order
+  // Tesseract sometimes joins words from two columns into one "line" (slides, tables, letters
+  // with a right-hand block). Split a line wherever there is a wide gap, then regroup the
+  // pieces into columns so selecting inside one column doesn't grab the other.
+  function normalize(ocr) {
+    if (!ocr || ocr._norm) return ocr;
+    const ar = ocr.ar || 1.4, segs = [];
+    ocr.lines.forEach((ln, li) => {
+      const lhW = ln.h * ar;                                   // line height as a fraction of page width
+      let cur = null;
+      ln.words.slice().sort((a, b) => a.u - b.u).forEach(w => {
+        const gap = cur ? w.u - (cur.r) : 0;
+        if (!cur || gap > Math.max(lhW * 1.6, 0.035)) { cur = { words: [], r: 0, order: segs.length, li }; segs.push(cur); }
+        cur.words.push(w); cur.r = Math.max(cur.r, w.u + w.w);
+      });
+    });
+    segs.forEach(sg => {
+      const ws = sg.words;
+      sg.u = Math.min(...ws.map(x => x.u)); sg.v = Math.min(...ws.map(x => x.v));
+      sg.w = Math.max(...ws.map(x => x.u + x.w)) - sg.u; sg.h = Math.max(...ws.map(x => x.v + x.h)) - sg.v;
+    });
+    const regions = [];
+    segs.forEach(sg => {
+      let best = null;
+      for (const rg of regions) {
+        const ov = Math.min(rg.r, sg.u + sg.w) - Math.max(rg.l, sg.u);
+        const near = sg.v - rg.b < sg.h * 3.2 && sg.v + sg.h > rg.t - sg.h * 0.5;
+        if (ov > Math.min(sg.w, rg.r - rg.l) * 0.3 && near) { if (!best || rg.b > best.b) best = rg; }
+      }
+      if (!best) { best = { l: sg.u, r: sg.u + sg.w, t: sg.v, b: sg.v + sg.h, segs: [] }; regions.push(best); }
+      best.segs.push(sg);
+      best.l = Math.min(best.l, sg.u); best.r = Math.max(best.r, sg.u + sg.w); best.t = Math.min(best.t, sg.v); best.b = Math.max(best.b, sg.v + sg.h);
+    });
+    // Reading order: regions that sit side by side form a band and read left to right;
+    // bands read top to bottom; inside a region, top to bottom.
+    regions.sort((a, b) => a.t - b.t);
+    const bands = [];
+    regions.forEach(rg => {
+      const band = bands.find(bd => rg.t < bd.b - 0.01 && rg.b > bd.t + 0.01);
+      if (band) { band.list.push(rg); band.t = Math.min(band.t, rg.t); band.b = Math.max(band.b, rg.b); }
+      else bands.push({ t: rg.t, b: rg.b, list: [rg] });
+    });
+    const ordered = [];
+    bands.sort((a, b) => a.t - b.t).forEach(bd => bd.list.sort((a, b) => a.l - b.l).forEach(rg => ordered.push(rg)));
+    const lines = [];
+    ordered.forEach(rg => rg.segs.sort((a, b) => a.v - b.v || a.u - b.u).forEach(sg => lines.push({ u: sg.u, v: sg.v, w: sg.w, h: sg.h, words: sg.words })));
+    return { lang: ocr.lang, ar: ocr.ar, lines, _norm: 1 };
+  }
+  function ensureNorm(p) {
+    if (p.ocrLayer._norm) return;
+    p.ocrLayer = normalize(p.ocrLayer);
+    if (p.ocr) p.plainText = p.ocrLayer.lines.map(l => l.words.map(x => x.t).join(' ')).join('\n');
+    clearTimeout(ensureNorm.t); ensureNorm.t = setTimeout(() => { try { schedulePersist(); } catch (e) {} }, 500);
+  }
+
   // ------------------------------------------------------------------ recognise
   async function hasRealText(doc, p) {
     if (!p.sourcePdfDocId) return !p.imageDataUrl;              // built-in HTML pages are already text
@@ -63,8 +119,8 @@
         const r = Math.max(...ws.map(x => x.u + x.w)), bt = Math.max(...ws.map(x => x.v + x.h));
         lines.push({ u, v, w: r - u, h: bt - v, words: ws });
       })));
-      const text = lines.map(l => l.words.map(x => x.t).join(' ')).join('\n');
-      p.ocrLayer = { lang, ar: H / W, lines };
+      p.ocrLayer = normalize({ lang, ar: H / W, lines });
+      const text = p.ocrLayer.lines.map(l => l.words.map(x => x.t).join(' ')).join('\n');
       if (text.trim()) { p.plainText = text; p.textExtracted = true; p.ocr = true; }
       words += lines.reduce((n, l) => n + l.words.length, 0); done++;
     }
@@ -83,6 +139,7 @@
   }
   const meas = document.createElement('canvas').getContext('2d');
   function placeLayer(card, layer, p) {
+    ensureNorm(p);
     const ocr = p.ocrLayer;
     const target = card.querySelector('[data-page-index]') || card.querySelector('img');
     if (!target) return;
@@ -140,6 +197,7 @@
       dev = await lib.embedFont(devBytes, { subset: true }); return dev;
     };
     for (const [p, i] of work) {
+      ensureNorm(p);
       const page = pages[i];
       const box = page.getCropBox ? page.getCropBox() : { x: 0, y: 0, ...page.getSize() };
       const W = box.width, H = box.height, bx = box.x, by = box.y;
