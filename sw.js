@@ -1,6 +1,6 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v7';
-const SHELL = ['/', '/index.html', '/sd-pdf-plus.js', '/sd-pdf-zoom.js', '/sd-pdf-edittext.js', '/sd-pdf-annot.js', '/fonts/NotoSansDevanagari-Regular.ttf', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const VERSION = 'sdpdf-v8';
+const SHELL = ['/', '/index.html', '/sd-pdf-plus.js', '/sd-pdf-zoom.js', '/sd-pdf-edittext.js', '/sd-pdf-annot.js', '/sd-pdf-safety.js', '/fonts/NotoSansDevanagari-Regular.ttf', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 const CDN_HOSTS = ['cdn.tailwindcss.com', 'unpkg.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com', 'tessdata.projectnaptha.com'];
 
 self.addEventListener('install', (e) => {

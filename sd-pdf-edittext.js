@@ -607,17 +607,6 @@
     }
   };
 
-  // Undo button: while editing, use the browser's text undo; otherwise undo the last text edit
-  document.addEventListener('click', (ev) => {
-    if (!ev.target.closest('#btn-undo-annot')) return;
-    const doc = getActiveDoc(), page = doc.pages[state.currentPage];
-    if (active) { ev.stopImmediatePropagation(); active.el.focus(); document.execCommand('undo'); return; }
-    if (isEditMode() && page && page.textEdits && page.textEdits.length) {
-      ev.stopImmediatePropagation();
-      page.textEdits.pop(); schedulePersist(); renderPages(); showToast('Text edit undone');
-    }
-  }, true);
-
   // ---------------------------------------------------------------------------
   // Export: write the edits into the real PDF
   // ---------------------------------------------------------------------------
