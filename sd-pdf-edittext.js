@@ -557,6 +557,11 @@
   // ---------------------------------------------------------------------------
   function setEditMode(on) {
     if (active) finish();
+    const doc = getActiveDoc();
+    if (on && doc && !doc.pages.some(p => p.sourcePdfDocId && pdfJsRegistry[p.sourcePdfDocId])) {
+      showToast('This is a built-in sample page, not a real PDF. Open a PDF (Open button or Google Drive) to edit its text.', 'error');
+      return;
+    }
     state.cursorTool = on ? MODE : 'select';
     renderReaderHeader(); renderQuickTools(); renderPages();
     if (typeof renderToolPanel === 'function' && state.activePanel === 'edit') renderToolPanel();
