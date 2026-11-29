@@ -1,1 +1,8 @@
-[]
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.sumanpresi.sdpdf",
+    "sha256_cert_fingerprints": ["69:D9:A4:42:C6:B9:92:7F:FC:32:D8:9F:1A:39:97:26:8D:47:52:F5:68:79:63:F7:FC:AD:2B:02:27:C5:FC:7B"]
+  }
+}]
