@@ -1,10 +1,31 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v22';
-const SHELL = ['/', '/index.html', '/sd-pdf-plus.js', '/sd-pdf-zoom.js', '/sd-pdf-edittext.js', '/sd-pdf-annot.js', '/sd-pdf-safety.js', '/sd-pdf-organize.js', '/sd-pdf-watermark.js', '/sd-pdf-ocr.js', '/sd-pdf-readaloud.js', '/fonts/NotoSansDevanagari-Regular.ttf', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const VERSION = 'sdpdf-v23';
+// Libraries live at fixed, versioned addresses, so they are kept in their own cache that
+// survives app updates (otherwise every update would wipe them and break offline use).
+const LIB = 'sdpdf-lib-1';
+const LIBS = [
+  'https://cdn.tailwindcss.com/3.4.17',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+  'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
+  'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js',
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Caveat:wght@600&family=Playfair+Display:wght@700&display=swap',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'
+];
+const SHELL = ['/', '/index.html', '/sd-pdf-plus.js', '/sd-pdf-zoom.js', '/sd-pdf-edittext.js', '/sd-pdf-annot.js', '/sd-pdf-safety.js', '/sd-pdf-organize.js', '/sd-pdf-watermark.js', '/sd-pdf-ocr.js', '/sd-pdf-readaloud.js', '/fonts/NotoSansDevanagari-Regular.ttf', '/fonts/NotoSansDevanagari-Bold.ttf', '/vendor/fontkit.umd.min.js', '/vendor/regenerator-runtime.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 const CDN_HOSTS = ['cdn.tailwindcss.com', 'unpkg.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com', 'tessdata.projectnaptha.com'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(VERSION); await c.addAll(SHELL);
+    const lib = await caches.open(LIB);
+    await Promise.all(LIBS.map(async u => {
+      if (await lib.match(u)) return;
+      try { const r = await fetch(u, { mode: 'cors' }); if (r.ok) await lib.put(u, r); }
+      catch (err) { try { const r = await fetch(u, { mode: 'no-cors' }); await lib.put(u, r); } catch (e2) {} }
+    }));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
@@ -45,10 +66,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Libraries and OCR language data: cache first
-  if (CDN_HOSTS.includes(url.hostname) || url.origin === location.origin) {
+  // Libraries, fonts, OCR engine and language data: cache first, kept across updates
+  if (CDN_HOSTS.includes(url.hostname)) {
+    e.respondWith(caches.match(e.request, { ignoreVary: true }).then(hit => hit || fetch(e.request).then(res => {
+      if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(LIB).then(c => c.put(e.request, copy)); }
+      return res;
+    })));
+    return;
+  }
+  if (url.origin === location.origin) {
     e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
-      if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
       return res;
     })));
   }

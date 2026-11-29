@@ -249,6 +249,7 @@
   }
 
   PANELS.drive = (body, doc) => {
+    if (!navigator.onLine) { body.innerHTML = ui.note('You are offline. Google Drive needs the internet — connect and open this again. Everything else in SD-PDF works offline.', 'amber'); return; }
     const linked = drive.driveMap[doc.id];
     if (!cfg.clientId) {
       body.innerHTML = ui.note('Google Drive needs your OAuth Client ID (from your LifePilot Google Cloud project). Add it in <strong>App Settings</strong>.', 'amber') + ui.btn('pl-go-settings', 'Open App Settings', 'slate', 'settings');

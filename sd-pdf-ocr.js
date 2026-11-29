@@ -238,6 +238,7 @@
       ${recognized ? `<div id="ocr-status" class="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700">✓ <b>${recognized}</b> page${recognized === 1 ? '' : 's'} of this PDF already recognized.</div>` : ''}
       <label class="block text-xs space-y-1"><span class="font-semibold text-slate-700">Language of the text</span>
         <select id="ocr-lang" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white text-xs">${LANGS.map(([v, t]) => `<option value="${v}" ${v === lang ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div class="flex items-center justify-between gap-2 text-[11px] text-slate-600"><span id="ocr-offline-l"></span><button id="ocr-offline" class="shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700">Download for offline use</button></div>
       <label class="block text-xs space-y-1"><span class="font-semibold text-slate-700">Pages</span>
         <select id="ocr-scope" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white text-xs"><option value="all">All pages</option><option value="current">Current page (${state.currentPage + 1})</option><option value="range">Page range…</option></select></label>
       <input id="ocr-range" placeholder="e.g. 1-3, 5" class="hidden w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white text-xs">
@@ -248,6 +249,20 @@
     scope.onchange = () => $('ocr-range').classList.toggle('hidden', scope.value !== 'range');
     const prog = (m, pct) => { $('ocr-prog').classList.remove('hidden'); $('ocr-msg').textContent = m; $('ocr-pct').textContent = pct != null ? Math.round(pct) + '%' : ''; $('ocr-bar').style.width = (pct || 0) + '%'; };
     if (recognized) showTools(doc);
+    // Offline: the reading engine and each language are downloaded once and then kept on the phone.
+    const ready = () => { try { return JSON.parse(localStorage.getItem('sdpdf.ocrReady') || '[]'); } catch (e) { return []; } };
+    const markReady = (l) => { const r = ready(); if (!r.includes(l)) { r.push(l); localStorage.setItem('sdpdf.ocrReady', JSON.stringify(r)); } };
+    const showReady = () => { const l = $('ocr-lang').value, ok = ready().includes(l); $('ocr-offline-l').textContent = ok ? '✓ This language works offline' : 'Needs internet the first time'; $('ocr-offline').classList.toggle('hidden', ok); };
+    $('ocr-lang').addEventListener('change', showReady); showReady();
+    panel._markReady = markReady;
+    $('ocr-offline').onclick = async (e) => {
+      const b = e.currentTarget, l = $('ocr-lang').value;
+      if (!navigator.onLine) { showToast('Connect to the internet once to download this language', 'error'); return; }
+      b.disabled = true; b.textContent = 'Downloading…';
+      try { await getWorker(l, m => { if (m.status && /loading|initializ/i.test(m.status)) prog(m.status.replace(/^./, c => c.toUpperCase()) + '…', (m.progress || 0) * 100); }); markReady(l); prog('Ready for offline use', 100); showToast('Recognize Text will now work offline for this language', 'success'); }
+      catch (err) { showToast('Download failed: ' + (err.message || err), 'error'); }
+      finally { b.disabled = false; b.textContent = 'Download for offline use'; showReady(); }
+    };
     $('ocr-run').onclick = async () => {
       const lang = $('ocr-lang').value; localStorage.setItem('sdpdf.ocrLang', lang);
       const n = doc.pages.length; let idxs;
@@ -259,7 +274,9 @@
       } else idxs = doc.pages.map((_, i) => i);
       const btn = $('ocr-run'); btn.disabled = true; btn.textContent = 'Recognizing…';
       try {
+        if (!navigator.onLine && !(JSON.parse(localStorage.getItem('sdpdf.ocrReady') || '[]')).includes(lang)) throw new Error('you are offline and this language has not been downloaded yet. Connect once, then it works offline.');
         const r = await recognize(doc, idxs, lang, prog);
+        if (panel._markReady) panel._markReady(lang);
         let msg;
         if (!r.done && r.skipped) msg = `These page${r.skipped === 1 ? ' already has' : 's already have'} real text — nothing to recognize. You can already search and copy it.`;
         else msg = `✓ Found <b>${r.words}</b> words on ${r.done} page${r.done === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} page${r.skipped === 1 ? '' : 's'} skipped — already had text)` : ''}.`;
