@@ -128,6 +128,38 @@
     if (r.top < topLimit || r.bottom > bottomLimit) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
+
+  // ------------------------------------------------------------------ "read from here"
+  async function chunkAt(pageIdx, x, y) {
+    const doc = getActiveDoc(); const pt = await pageText(doc, pageIdx); if (!pt || pt.noPos) return null;
+    const card = document.querySelector(`#pdf-page-wrap-${pageIdx} .pdf-page-card`); if (!card) return null;
+    const target = card.querySelector('[data-page-index]') || card.querySelector('img'); if (!target) return null;
+    const r = target.getBoundingClientRect(); if (!r.width) return null;
+    const H = target.tagName === 'IMG' ? r.height : r.width * pt.ar;
+    const fx = (x - r.left) / r.width, fy = (y - r.top) / H;
+    const chunks = chunksOf(pt); let best = null, bestD = Infinity;
+    chunks.forEach((c, ci) => c.words.forEach(ref => {
+      const w = pt.lines[ref.li].words[ref.wi];
+      const dx = fx < w.u ? w.u - fx : fx > w.u + w.w ? fx - (w.u + w.w) : 0;
+      const dy = fy < w.v ? w.v - fy : fy > w.v + w.h ? fy - (w.v + w.h) : 0;
+      const d = dx + dy * 2; if (d < bestD) { bestD = d; best = ci; }
+    }));
+    return bestD < 0.06 ? { pt, chunks, ci: best } : null;
+  }
+  function pageIndexOfNode(n) {
+    const wrap = n && (n.nodeType === 1 ? n : n.parentElement)?.closest('[id^="pdf-page-wrap-"]');
+    return wrap ? parseInt(wrap.id.replace('pdf-page-wrap-', ''), 10) : -1;
+  }
+  // While reading: tap any line to jump there.
+  document.addEventListener('click', async (e) => {
+    if (!P.on) return;
+    const sel = getSelection(); if (sel && !sel.isCollapsed) return;
+    if (e.target.closest('#pl-ra-bar,button,a,input,select,textarea')) return;
+    const pi = pageIndexOfNode(e.target); if (pi < 0) return;
+    const hit = await chunkAt(pi, e.clientX, e.clientY); if (!hit) return;
+    P.page = pi; P.pt = hit.pt; P.chunks = hit.chunks; P.ci = hit.ci; P.paused = false; speakCurrent();
+  }, true);
+
   // ------------------------------------------------------------------ player
   try { const r = parseFloat(localStorage.getItem('sdpdf.speechRate')); if (r >= 0.5 && r <= 2) state.speechRate = r; } catch (e) {}
   const saveRate = () => { try { localStorage.setItem('sdpdf.speechRate', String(state.speechRate)); } catch (e) {} };
@@ -186,7 +218,19 @@
     if (!window.speechSynthesis) { showToast('Read Aloud is not supported in this browser.', 'error'); return; }
     P.doc = getActiveDoc(); P.on = true; P.paused = false; P.ci = 0;
     state.isReadingAloud = true; try { updateReadAloudButton(); } catch (e) {}
-    if (!(await loadPage(fromPage))) {
+    // Selected some text first? Start from that sentence.
+    let from = null;
+    try {
+      const sel = getSelection();
+      if (sel && !sel.isCollapsed && sel.rangeCount) {
+        const pi = pageIndexOfNode(sel.anchorNode);
+        const rect = sel.getRangeAt(0).getClientRects()[0];
+        if (pi >= 0 && rect) from = await chunkAt(pi, rect.left + 2, rect.top + rect.height / 2);
+        if (from) { from.page = pi; sel.removeAllRanges(); }
+      }
+    } catch (e) {}
+    if (from) { P.page = from.page; P.pt = from.pt; P.chunks = from.chunks; P.ci = from.ci; }
+    else if (!(await loadPage(fromPage))) {
       finish();
       const scanned = P.doc.pages.some(p => p.sourcePdfDocId || p.imageDataUrl);
       showToast(scanned ? 'No readable text here. If these are scanned pages, run Recognize Text (OCR) first.' : 'Nothing to read on this page', 'error');
@@ -194,6 +238,7 @@
     }
     if (innerWidth < 768 && state.activePanel) { state.activePanel = null; try { renderReaderHeader(); renderToolPanel(); } catch (e) {} }
     showBar(); speakCurrent();
+    if (!localStorage.getItem('sdpdf.raTip')) { localStorage.setItem('sdpdf.raTip', '1'); setTimeout(() => showToast('Tip: tap any line on the page to read from there'), 1200); }
   }
   function finish() {
     P.on = false; P.paused = false; P.token++;
