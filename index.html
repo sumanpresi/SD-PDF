@@ -3049,7 +3049,8 @@
     document.getElementById('btn-modal-close').addEventListener('click', closeModal);
     document.getElementById('app-modal-backdrop').addEventListener('click', (e) => { if (e.target === document.getElementById('app-modal-backdrop')) closeModal(); });
 
-    (async function boot() {
+    // Shared / "Open with" / picked files wait for this, so loading your saved documents can't replace them.
+    window.sdpdfBoot = (async function boot() {
       if (window.innerWidth >= 1024) state.activePanel = 'all-tools';
       // Keep the pages hidden until your saved documents are loaded, so the built-in
       // sample never flashes up before the PDF you were reading.

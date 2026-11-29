@@ -1105,7 +1105,14 @@
   // =====================================================================
   // PWA: service worker, "Open with", "Share to"
   // =====================================================================
+  // Wait until the saved workspace is loaded and the PDF engine is ready; otherwise a file arriving at
+  // start-up (Open with, Share, Open PDF from another app) was opened and then wiped by the restore.
+  async function whenAppReady() {
+    try { await window.sdpdfBoot; } catch (e) {}
+    for (let i = 0; i < 75 && !window.pdfjsLib; i++) await sleep(200);
+  }
   async function handleIncomingFiles(files) {
+    await whenAppReady();
     for (const f of files) {
       if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) await handleLocalPdfUpload(f);
       else if (/^image\//.test(f.type)) await handleScanImageUpload(f);
@@ -1115,7 +1122,7 @@
     window.launchQueue.setConsumer(async (params) => {
       if (!params.files || !params.files.length) return;
       const files = await Promise.all(params.files.map(h => h.getFile()));
-      await sleep(600); handleIncomingFiles(files);
+      handleIncomingFiles(files);
     });
   }
   async function checkShareInbox() {
@@ -1129,7 +1136,7 @@
         files.push(new File([blob], name, { type: blob.type })); await cache.delete(req);
       }
       history.replaceState(null, '', location.pathname);
-      if (files.length) { await sleep(800); handleIncomingFiles(files); }
+      if (files.length) handleIncomingFiles(files);
     } catch (e) { console.warn('share inbox', e); }
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
