@@ -2923,8 +2923,20 @@
     });
 
     document.getElementById('btn-brand-home').addEventListener('click', () => { state.view = state.view === 'home' ? 'reader' : 'home'; renderAll(); });
-    document.getElementById('btn-open-pdf-top').addEventListener('click', () => document.getElementById('file-open-input').click());
-    document.getElementById('btn-home-open').addEventListener('click', () => document.getElementById('file-open-input').click());
+    // In the Android app (launched with ?native=1) "Open PDF" shows the phone's file app (My Files)
+    // instead of Chrome's Camera / Files chooser. Falls back to the normal picker if the app doesn't respond.
+    try { if (/[?&]native=1\b/.test(location.search)) { localStorage.setItem('sdpdf-native-pick', '1'); const u = new URL(location.href); u.searchParams.delete('native'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } } catch (e) {}
+    function openPdfPicker() {
+      const input = document.getElementById('file-open-input');
+      let nativePick = false; try { nativePick = localStorage.getItem('sdpdf-native-pick') === '1'; } catch (e) {}
+      if (!nativePick || !/Android/i.test(navigator.userAgent)) { input.click(); return; }
+      let left = false; const onHide = () => { if (document.hidden) left = true; };
+      document.addEventListener('visibilitychange', onHide);
+      setTimeout(() => { document.removeEventListener('visibilitychange', onHide); if (!left && !document.hidden) input.click(); }, 1200);
+      location.href = 'intent://pick#Intent;scheme=sdpdf;package=com.sumanpresi.sdpdf;end';
+    }
+    document.getElementById('btn-open-pdf-top').addEventListener('click', openPdfPicker);
+    document.getElementById('btn-home-open').addEventListener('click', openPdfPicker);
     document.getElementById('btn-home-create').addEventListener('click', openCreatePdfModal);
 
     document.getElementById('file-open-input').addEventListener('change', (e) => { if (e.target.files[0]) handleLocalPdfUpload(e.target.files[0]); e.target.value = ''; });
