@@ -34,7 +34,13 @@
   let restoring = false, recTimer = null;
 
   function snapshot(doc) {
+    let wm = null;
+    if (doc.watermark) {
+      wm = { ...doc.watermark };
+      if (wm.image) { const k = 'wm:' + wm.image.length + ':' + wm.image.slice(-48); images.set(k, wm.image); wm.image = '#' + k; }
+    }
     return JSON.stringify({
+      watermark: wm,
       comments: doc.comments || [],
       pages: doc.pages.map(p => {
         if (p.imageDataUrl) images.set(p.id, p.imageDataUrl);
@@ -65,6 +71,8 @@
     const data = JSON.parse(json);
     restoring = true;
     doc.comments = data.comments;
+    if (data.watermark) { const w = { ...data.watermark }; if (w.image && w.image[0] === '#') w.image = images.get(w.image.slice(1)) || ''; doc.watermark = w; }
+    else delete doc.watermark;
     const cur = new Map(doc.pages.map(p => [p.id, p]));
     doc.pages = data.pages.map(p => {
       const c = cur.get(p.id) || {};

@@ -98,7 +98,7 @@
     { id: 'split', name: 'Split / Extract Pages', desc: 'By range or every N pages', icon: 'scissors', color: 'text-orange-600 bg-orange-50' },
     { id: 'insert', name: 'Insert Pages', desc: 'Add pages from another PDF', icon: 'file-plus', color: 'text-teal-600 bg-teal-50' },
     { id: 'crop', name: 'Crop Pages', desc: 'Trim page margins', icon: 'crop', color: 'text-lime-700 bg-lime-50' },
-    { id: 'watermark', name: 'Watermark', desc: 'Text across pages', icon: 'droplet', color: 'text-cyan-600 bg-cyan-50' },
+    { id: 'watermark', name: 'Watermark', desc: 'Text or picture, adjustable transparency', icon: 'droplet', color: 'text-cyan-600 bg-cyan-50' },
     { id: 'headerfooter', name: 'Page Numbers & Header', desc: 'Bates-style numbers, header, footer', icon: 'list-ordered', color: 'text-blue-600 bg-blue-50' },
     { id: 'stamp', name: 'Stamps', desc: 'Approved, Draft, Confidential…', icon: 'stamp', color: 'text-red-600 bg-red-50' },
     { id: 'images', name: 'Images / Camera to PDF', desc: 'Many photos into one PDF', icon: 'images', color: 'text-pink-600 bg-pink-50' },
@@ -658,30 +658,7 @@
   };
 
   // ---------- Watermark ----------
-  PANELS.watermark = (body, doc) => {
-    body.innerHTML = ui.input('pl-wm-text', 'Watermark text', 'CONFIDENTIAL') +
-      `<div class="grid grid-cols-2 gap-2">${ui.input('pl-wm-size', 'Size', '60', 'number')}${ui.input('pl-wm-op', 'Opacity %', '18', 'number', 'min="5" max="100"')}</div>` +
-      `<div class="grid grid-cols-2 gap-2">${ui.input('pl-wm-color', 'Colour', '#E1251B', 'color')}${ui.select('pl-wm-rot', 'Angle', [['45', 'Diagonal'], ['0', 'Horizontal'], ['-45', 'Diagonal (other way)']], '45')}</div>` +
-      ui.pagesScope('pl-wm-scope') + ui.btn('pl-wm-run', 'Add watermark', 'cyan', 'droplet');
-    wireScope('pl-wm-scope');
-    $('pl-wm-run').onclick = async (e) => {
-      const text = $('pl-wm-text').value.trim(); if (!text) { showToast('Enter watermark text', 'error'); return; }
-      const size = +$('pl-wm-size').value || 60, op = (+$('pl-wm-op').value || 18) / 100, color = hexToRgb($('pl-wm-color').value), rot = +$('pl-wm-rot').value;
-      const done = busy(e.currentTarget, 'Applying…');
-      try {
-        await transformPages(doc, 'pl-wm-scope', 'watermarked', async (page, i, ctx) => {
-          const font = await ctx.font('HelveticaBold');
-          const { width, height } = page.getSize();
-          const tw = font.widthOfTextAtSize(text, size);
-          const rad = rot * Math.PI / 180;
-          const x = width / 2 - (tw / 2) * Math.cos(rad) + (size / 3) * Math.sin(rad);
-          const y = height / 2 - (tw / 2) * Math.sin(rad) - (size / 3) * Math.cos(rad);
-          page.drawText(text, { x, y, size, font, color, opacity: op, rotate: PDFLib.degrees(rot) });
-        });
-        showToast('Watermark added', 'success');
-      } catch (err) { showToast(err.message, 'error'); } finally { done(); }
-    };
-  };
+  PANELS.watermark = (body, doc) => window.sdpdfWatermarkPanel(body, doc);
 
   // ---------- Header / footer / page numbers ----------
   PANELS.headerfooter = (body, doc) => {
