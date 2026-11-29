@@ -1,0 +1,426 @@
+/* SD-PDF Annotate — pen thickness & colour, Acrobat-style text highlighting (press and drag across
+ * the words), a real eraser, signature management, and saving drawings/highlights into the PDF.
+ * Loaded after the main app, zoom and edit-text modules; uses their globals.
+ */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const icons = () => { try { lucide.createIcons(); } catch (e) {} };
+  const LS = { get: (k, d) => { try { const v = localStorage.getItem('sdpdf.' + k); return v === null ? d : v; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem('sdpdf.' + k, v); } catch (e) {} } };
+
+  // ---------- Pen / highlighter settings (remembered) ----------
+  state.drawWidth = parseFloat(LS.get('penWidth', '0.35'));          // % of page width (0.35% ≈ 2pt on A4)
+  state.drawColor = LS.get('penColor', state.drawColor || '#E1251B');
+  state.highlightColor = LS.get('hlColor', 'rgba(253, 224, 71, 0.45)');
+  const HL_COLORS = [['Yellow', 'rgba(253, 224, 71, 0.45)'], ['Green', 'rgba(74, 222, 128, 0.40)'], ['Blue', 'rgba(96, 165, 250, 0.40)'], ['Pink', 'rgba(244, 114, 182, 0.40)'], ['Orange', 'rgba(251, 146, 60, 0.42)']];
+  const PEN_COLORS = ['#E1251B', '#111827', '#2563EB', '#059669', '#7C3AED', '#F59E0B'];
+  const DEFAULT_W = 0.4;
+
+  const css = document.createElement('style');
+  css.textContent = `
+    .annotation-layer svg.live-stroke polyline { stroke-width: var(--pen, 3px) !important; vector-effect: non-scaling-stroke; }
+    .annotation-layer svg:not(.live-stroke) polyline { vector-effect: non-scaling-stroke; }
+    .annotation-layer.pl-erase { pointer-events:auto; cursor: cell; }
+    .annotation-layer.pl-hl-text { cursor: text; }
+    .pl-hl-prev { position:absolute; pointer-events:none; border-radius:2px; mix-blend-mode:multiply; }
+    #pl-pen-bar { position:fixed; z-index:40; background:#fff; border:1px solid #e2e8f0; border-radius:16px; box-shadow:0 8px 22px rgba(15,23,42,.14);
+      padding:8px; display:flex; flex-direction:column; gap:8px; font:600 11px system-ui; color:#334155; width:172px; }
+    #pl-pen-bar .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+    #pl-pen-bar .sw { width:22px; height:22px; border-radius:999px; border:2px solid #fff; box-shadow:0 0 0 1px #cbd5e1; }
+    #pl-pen-bar .sw.on { box-shadow:0 0 0 2px #0f172a; }
+    #pl-pen-bar input[type=range] { width:100%; accent-color:#2563eb; }
+    #pl-pen-bar .th { display:flex; gap:4px; }
+    #pl-pen-bar .th button { flex:1; height:26px; border-radius:8px; border:1px solid #e2e8f0; display:flex; align-items:center; justify-content:center; }
+    #pl-pen-bar .th button.on { border-color:#2563eb; background:#eff6ff; }
+    .pl-erase-hit { outline: 2px dashed #ef4444; outline-offset: 1px; }
+    @media (max-width: 700px) {
+      #pl-pen-bar { left:8px !important; right:8px; top:auto !important; bottom:64px; width:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:6px 8px; gap:6px; }
+      #pl-pen-bar .lbl, #pl-pen-bar .help { display:none; }
+      #pl-pen-bar .th { flex:1; min-width:120px; }
+      #pl-pen-bar input[type=range] { width:100%; order:9; }
+    }
+  `;
+  document.head.appendChild(css);
+
+  // ---------- Helpers ----------
+  const pageIndexOf = (el) => { const w = el.closest('[id^="pdf-page-wrap-"]'); return w ? +w.id.replace('pdf-page-wrap-', '') : -1; };
+  const layers = () => Array.from(document.querySelectorAll('#pdf-pages-container .annotation-layer'));
+  function parseColor(c) {
+    const m = String(c).match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?/i);
+    if (m) return { r: +m[1] / 255, g: +m[2] / 255, b: +m[3] / 255, a: m[4] != null ? +m[4] : 1 };
+    const h = String(c || '#000').replace('#', '');
+    return { r: parseInt(h.slice(0, 2), 16) / 255 || 0, g: parseInt(h.slice(2, 4), 16) / 255 || 0, b: parseInt(h.slice(4, 6), 16) / 255 || 0, a: 1 };
+  }
+
+  // Stroke widths follow the page size (so they zoom correctly and match the saved PDF)
+  function styleLayer(layer) {
+    const doc = getActiveDoc(), pIdx = pageIndexOf(layer);
+    const page = doc && doc.pages[pIdx];
+    const W = layer.clientWidth || 1;
+    layer.style.setProperty('--pen', Math.max(1, (state.drawWidth / 100) * W) + 'px');
+    if (!page) return;
+    const strokes = (page.annotations || []).filter(a => a.type === 'stroke');
+    const svg = layer.querySelector('svg:not(.live-stroke)');
+    if (svg) svg.querySelectorAll('polyline').forEach((pl, i) => { const st = strokes[i]; if (st) pl.style.strokeWidth = Math.max(1, ((st.width || DEFAULT_W) / 100) * W) + 'px'; });
+    layer.classList.toggle('pl-erase', state.cursorTool === 'erase');
+  }
+  const ro = new ResizeObserver(entries => entries.forEach(e => styleLayer(e.target)));
+  function styleAll() { layers().forEach(l => { styleLayer(l); if (!l.dataset.plRo) { l.dataset.plRo = '1'; ro.observe(l); } }); }
+
+  // New strokes get the chosen thickness
+  document.addEventListener('pointerdown', (ev) => {
+    if (state.cursorTool !== 'draw') return;
+    const layer = ev.target.closest && ev.target.closest('.annotation-layer'); if (!layer) return;
+    setTimeout(() => {
+      const page = getActiveDoc().pages[pageIndexOf(layer)];
+      const st = page && (page.annotations || []).filter(a => a.type === 'stroke').pop();
+      if (st && st.width == null) st.width = state.drawWidth;
+    }, 0);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Highlight: press and drag across the words (falls back to a box over pictures)
+  // ---------------------------------------------------------------------------
+  function linesOf(model) {
+    if (model._lines) return model._lines;
+    const L = [];
+    model.blocks.forEach(b => b.lines.forEach(l => L.push({ x: l.x, right: l.right, top: l.base - l.size * 0.88, bottom: l.base + l.size * 0.26, base: l.base, size: l.size, len: Math.max(1, l.text.length), text: l.text })));
+    L.sort((a, b) => (Math.abs(a.base - b.base) < Math.min(a.size, b.size) * 0.4 ? a.x - b.x : a.base - b.base));
+    model._lines = L; return L;
+  }
+  function hitLine(lines, x, y, strict) {
+    let best = -1, bd = 1e9;
+    lines.forEach((l, i) => {
+      const inY = y >= l.top - 2 && y <= l.bottom + 2, inX = x >= l.x - 8 && x <= l.right + 8;
+      if (strict) { if (inY && inX) { const d = Math.abs(y - (l.top + l.bottom) / 2); if (d < bd) { bd = d; best = i; } } return; }
+      const dy = inY ? 0 : Math.min(Math.abs(y - l.top), Math.abs(y - l.bottom));
+      const dx = x < l.x ? l.x - x : x > l.right ? x - l.right : 0;
+      const d = dy * 3 + dx * 0.2;
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  }
+  const charAt = (l, x) => Math.max(0, Math.min(l.len, Math.round((x - l.x) / Math.max(1, l.right - l.x) * l.len)));
+  const xOf = (l, c) => l.x + (l.right - l.x) * c / l.len;
+
+  let hl = null;
+  document.addEventListener('pointerdown', (ev) => {
+    if (state.cursorTool !== 'highlight' || ev.button > 0) return;
+    const layer = ev.target.closest && ev.target.closest('.annotation-layer'); if (!layer) return;
+    const doc = getActiveDoc(), pIdx = pageIndexOf(layer);
+    const model = window.sdpdfModelCached && window.sdpdfModelCached(doc, pIdx);
+    if (!model) return;                                            // no text info: original box highlight
+    const r = layer.getBoundingClientRect(), k = r.width / model.w;
+    const x = (ev.clientX - r.left) / k, y = (ev.clientY - r.top) / (r.height / model.h);
+    const lines = linesOf(model);
+    const li = hitLine(lines, x, y, true);
+    if (li < 0) return;                                            // started on a picture / empty area: box highlight
+    ev.stopImmediatePropagation(); ev.preventDefault();
+    try { layer.setPointerCapture(ev.pointerId); } catch (e) {}
+    hl = { layer, doc, pIdx, model, lines, a: { li, c: charAt(lines[li], x) }, b: null, prev: [] };
+    hl.b = hl.a;
+    drawHl();
+  }, true);
+  document.addEventListener('pointermove', (ev) => {
+    if (!hl) return;
+    ev.preventDefault();
+    const r = hl.layer.getBoundingClientRect();
+    const x = (ev.clientX - r.left) / (r.width / hl.model.w), y = (ev.clientY - r.top) / (r.height / hl.model.h);
+    const li = hitLine(hl.lines, x, y, false);
+    if (li >= 0) { hl.b = { li, c: charAt(hl.lines[li], x) }; drawHl(); }
+  }, true);
+  function hlRects() {
+    let a = hl.a, b = hl.b;
+    if (b.li < a.li || (b.li === a.li && b.c < a.c)) [a, b] = [b, a];
+    const out = [];
+    for (let i = a.li; i <= b.li; i++) {
+      const l = hl.lines[i];
+      const x0 = i === a.li ? xOf(l, a.c) : l.x, x1 = i === b.li ? xOf(l, b.c) : l.right;
+      if (x1 - x0 > 0.8) out.push({ x: x0, right: x1, top: l.top, bottom: l.bottom });
+    }
+    return out;
+  }
+  function drawHl() {
+    hl.prev.forEach(e => e.remove()); hl.prev = [];
+    const { model, layer } = hl;
+    for (const r of hlRects()) {
+      const d = document.createElement('div');
+      d.className = 'pl-hl-prev';
+      d.style.cssText = `left:${r.x / model.w * 100}%;top:${r.top / model.h * 100}%;width:${(r.right - r.x) / model.w * 100}%;height:${(r.bottom - r.top) / model.h * 100}%;background:${state.highlightColor}`;
+      layer.appendChild(d); hl.prev.push(d);
+    }
+  }
+  // hlRects uses the module-level hl; make it work after hl is cleared
+  const _hlRects = hlRects;
+  function hlRectsFor(h) { const saved = hl; hl = h; const r = _hlRects(); hl = saved; return r; }
+  document.addEventListener('pointerup', (ev) => {
+    if (!hl) return;
+    const h = hl; const rects = hlRectsFor(h); hl = null;
+    try { h.layer.releasePointerCapture(ev.pointerId); } catch (e) {}
+    h.prev.forEach(e => e.remove());
+    const page = h.doc.pages[h.pIdx];
+    let rs = rects;
+    if (!rs.length) {
+      // simple tap: highlight the whole word under the finger
+      const l = h.lines[h.a.li], t = l.text || '';
+      let s0 = Math.min(h.a.c, t.length), e0 = s0;
+      while (s0 > 0 && !/\s/.test(t[s0 - 1])) s0--;
+      while (e0 < t.length && !/\s/.test(t[e0])) e0++;
+      if (e0 <= s0) { s0 = Math.max(0, h.a.c - 3); e0 = Math.min(l.len, h.a.c + 3); }
+      rs = [{ x: xOf(l, s0), right: xOf(l, e0), top: l.top, bottom: l.bottom }];
+    }
+    const group = 'hl' + Date.now().toString(36);
+    rs.forEach(r => page.annotations.push({ id: group + Math.random().toString(36).slice(2, 6), group, type: 'highlight', x: r.x / h.model.w * 100, y: r.top / h.model.h * 100, w: (r.right - r.x) / h.model.w * 100, h: (r.bottom - r.top) / h.model.h * 100, color: state.highlightColor }));
+    schedulePersist(); renderPages();
+  }, true);
+  document.addEventListener('pointercancel', () => { if (hl) { hl.prev.forEach(e => e.remove()); hl = null; } }, true);
+
+  // Load the text layout of visible pages while Highlight is on
+  function prefetchModels() {
+    if (state.cursorTool !== 'highlight' || !window.sdpdfPageModel) return;
+    const doc = getActiveDoc();
+    layers().forEach(l => { const i = pageIndexOf(l); if (i >= 0) window.sdpdfPageModel(doc, i).catch(() => {}); l.classList.add('pl-hl-text'); });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Eraser: tap or drag over highlights, drawings, notes, signatures, redaction marks
+  // ---------------------------------------------------------------------------
+  function distSeg(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+  function eraseAt(layer, page, clientX, clientY) {
+    const r = layer.getBoundingClientRect();
+    const px = clientX - r.left, py = clientY - r.top;
+    const W = r.width, H = r.height;
+    const removed = [];
+    page.annotations = (page.annotations || []).filter(a => {
+      let hit = false;
+      if (a.type === 'stroke' && a.points) {
+        const tol = Math.max(10, ((a.width || DEFAULT_W) / 100) * W / 2 + 6);
+        for (let i = 1; i < a.points.length && !hit; i++) hit = distSeg(px, py, a.points[i - 1].x / 100 * W, a.points[i - 1].y / 100 * H, a.points[i].x / 100 * W, a.points[i].y / 100 * H) < tol;
+        if (a.points.length === 1) hit = Math.hypot(px - a.points[0].x / 100 * W, py - a.points[0].y / 100 * H) < tol;
+      } else if ((a.type === 'highlight' || (a.type === 'redact' && !a.applied)) && a.w != null) {
+        hit = px >= a.x / 100 * W - 4 && px <= (a.x + a.w) / 100 * W + 4 && py >= a.y / 100 * H - 4 && py <= (a.y + a.h) / 100 * H + 4;
+      } else if (a.type === 'text' || a.type === 'sign') {
+        const ax = a.x / 100 * W, ay = a.y / 100 * H;
+        hit = px >= ax - 6 && px <= ax + (a.type === 'sign' ? 160 : 12 + (a.text || '').length * 7) && py >= ay - 6 && py <= ay + (a.type === 'sign' ? 50 : 26);
+      }
+      if (hit) removed.push(a);
+      return !hit;
+    });
+    // erasing one piece of a text highlight removes the whole highlight
+    const groups = new Set(removed.filter(a => a.group).map(a => a.group));
+    if (groups.size) page.annotations = page.annotations.filter(a => !(a.group && groups.has(a.group)));
+    // added text (Edit Text) can be erased too
+    if (page.textEdits && page.textEdits.length) {
+      const before = page.textEdits.length;
+      page.textEdits = page.textEdits.filter(e => {
+        if (!e.isNew) return true;
+        const el = layer.parentElement && layer.parentElement.querySelector(`.pl-te-text[data-edit="${e.id}"]`);
+        if (!el) return true;
+        const b = el.getBoundingClientRect();
+        return !(clientX >= b.left - 4 && clientX <= b.right + 4 && clientY >= b.top - 4 && clientY <= b.bottom + 4);
+      });
+      if (page.textEdits.length !== before) removed.push({});
+    }
+    return removed.length;
+  }
+  let erasing = null;
+  document.addEventListener('pointerdown', (ev) => {
+    if (state.cursorTool !== 'erase') return;
+    const layer = ev.target.closest && ev.target.closest('.annotation-layer'); if (!layer) return;
+    ev.stopImmediatePropagation(); ev.preventDefault();
+    const page = getActiveDoc().pages[pageIndexOf(layer)]; if (!page) return;
+    try { layer.setPointerCapture(ev.pointerId); } catch (e) {}
+    erasing = { layer, page, n: eraseAt(layer, page, ev.clientX, ev.clientY) };
+    if (erasing.n) liveHide(layer, page);
+  }, true);
+  document.addEventListener('pointermove', (ev) => {
+    if (!erasing) return; ev.preventDefault();
+    const n = eraseAt(erasing.layer, erasing.page, ev.clientX, ev.clientY);
+    if (n) { erasing.n += n; liveHide(erasing.layer, erasing.page); }
+  }, true);
+  document.addEventListener('pointerup', () => {
+    if (!erasing) return;
+    const n = erasing.n; erasing = null;
+    if (n) { schedulePersist(); renderPages(); showToast(n === 1 ? 'Erased' : `Erased ${n} items`); }
+    else showToast('Nothing to erase here — tap on a highlight, drawing, note or signature');
+  }, true);
+  let hideTimer = null;
+  function liveHide() { clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (erasing) { const { layer, page } = erasing; renderPages(); const nl = layers()[pageIndexOf(layer)] || null; if (nl) erasing.layer = nl; erasing.page = page; } }, 60); }
+
+  // ---------------------------------------------------------------------------
+  // Quick tool buttons: add a real Eraser, make Redact's icon clear
+  // ---------------------------------------------------------------------------
+  function setupButtons() {
+    const bar = $('floating-quick-tools'); if (!bar || $('pl-btn-erase')) return;
+    const redact = bar.querySelector('[data-cursor="redact"]');
+    if (redact) { redact.title = 'Redact: permanently black out private text (marks, then Apply)'; redact.innerHTML = '<i data-lucide="square-slash" class="w-4 h-4"></i>'; }
+    const draw = bar.querySelector('[data-cursor="draw"]');
+    const hlb = bar.querySelector('[data-cursor="highlight"]');
+    if (hlb) hlb.title = 'Highlight: press and drag across the words';
+    if (draw) draw.title = 'Draw: freehand pen (choose colour & thickness)';
+    const b = document.createElement('button');
+    b.id = 'pl-btn-erase'; b.dataset.cursor = 'erase'; b.title = 'Eraser: tap or drag over a highlight, drawing, note or signature';
+    b.className = 'quick-tool-btn p-2 rounded-xl text-slate-600 hover:bg-slate-100 transition';
+    b.innerHTML = '<i data-lucide="eraser" class="w-4 h-4"></i>';
+    b.addEventListener('click', () => { state.cursorTool = state.cursorTool === 'erase' ? 'select' : 'erase'; renderReaderHeader(); renderQuickTools(); renderPages(); });
+    if (draw) draw.after(b); else bar.prepend(b);
+    icons();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Floating pen bar (colour + thickness) for Draw and Highlight
+  // ---------------------------------------------------------------------------
+  function penBar() {
+    let el = $('pl-pen-bar');
+    const tool = state.cursorTool;
+    if (tool !== 'draw' && tool !== 'highlight') { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'pl-pen-bar'; document.body.appendChild(el); }
+    if (tool === 'draw') {
+      const presets = [['Thin', 0.15], ['Medium', 0.35], ['Thick', 0.7], ['Marker', 1.4]];
+      el.innerHTML = `<div class="lbl">Pen colour</div><div class="row">${PEN_COLORS.map(c => `<button class="sw ${c.toLowerCase() === String(state.drawColor).toLowerCase() ? 'on' : ''}" data-pc="${c}" style="background:${c}"></button>`).join('')}<input type="color" data-pcc value="${/^#/.test(state.drawColor) ? state.drawColor : '#e1251b'}" title="Any colour" style="width:24px;height:24px;border:0;padding:0;background:none"></div>
+        <div style="display:flex;justify-content:space-between;gap:6px"><span class="lbl">Thickness</span><span id="pl-pen-pt">${(state.drawWidth * 5.95).toFixed(1)} pt</span></div>
+        <div class="th">${presets.map(([n, w]) => `<button data-pw="${w}" title="${n}" class="${Math.abs(state.drawWidth - w) < 0.01 ? 'on' : ''}"><span style="display:block;width:70%;height:${Math.max(1, w * 4)}px;border-radius:9px;background:${state.drawColor}"></span></button>`).join('')}</div>
+        <input type="range" min="0.08" max="2.5" step="0.01" value="${state.drawWidth}" data-pwr title="Thickness">`;
+    } else {
+      el.innerHTML = `<div class="lbl">Highlight colour</div><div class="row">${HL_COLORS.map(([n, c]) => `<button class="sw ${c === state.highlightColor ? 'on' : ''}" title="${n}" data-hc="${c}" style="background:${c.replace(/[\d.]+\)$/, '1)')}"></button>`).join('')}</div>
+        <div class="help" style="font-weight:500;color:#64748b;line-height:1.35">Press and drag across the words. Tap a word to highlight it. Use the Eraser to remove a highlight.</div>`;
+    }
+    el.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { state.drawColor = b.dataset.pc; LS.set('penColor', state.drawColor); penBar(); });
+    const pcc = el.querySelector('[data-pcc]'); if (pcc) pcc.oninput = (e) => { state.drawColor = e.target.value; LS.set('penColor', state.drawColor); };
+    if (pcc) pcc.onchange = () => penBar();
+    el.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => { state.drawWidth = +b.dataset.pw; LS.set('penWidth', state.drawWidth); penBar(); styleAll(); });
+    const rng = el.querySelector('[data-pwr]'); if (rng) rng.oninput = (e) => { state.drawWidth = +e.target.value; LS.set('penWidth', state.drawWidth); $('pl-pen-pt').textContent = (state.drawWidth * 5.95).toFixed(1) + ' pt'; styleAll(); };
+    if (rng) rng.onchange = () => penBar();
+    el.querySelectorAll('[data-hc]').forEach(b => b.onclick = () => { state.highlightColor = b.dataset.hc; LS.set('hlColor', state.highlightColor); penBar(); });
+    placeBar();
+  }
+  function placeBar() {
+    const el = $('pl-pen-bar'), qt = $('floating-quick-tools'); if (!el || !qt) return;
+    if (window.innerWidth <= 700) { el.style.left = ''; el.style.top = ''; return; }
+    const r = qt.getBoundingClientRect();
+    el.style.left = Math.min(window.innerWidth - 180, r.right + 8) + 'px';
+    el.style.top = Math.max(60, r.top) + 'px';
+  }
+  window.addEventListener('resize', placeBar);
+
+  // ---------------------------------------------------------------------------
+  // Signatures: open the signature panel from the pen tool, allow deleting saved ones
+  // ---------------------------------------------------------------------------
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('.quick-tool-btn[data-cursor="sign"]');
+    if (!b) return;
+    setTimeout(() => { if (state.cursorTool === 'sign' && state.activePanel !== 'sign') { state.activePanel = 'sign'; renderReaderHeader(); renderToolPanel(); } }, 0);
+  });
+  const prevPanel = renderToolPanel;
+  renderToolPanel = function () {
+    prevPanel.apply(this, arguments);
+    if (state.activePanel !== 'sign') return;
+    const list = $('saved-sigs-list'); if (!list) return;
+    const body = $('tool-panel-body');
+    if (body && !body.querySelector('.pl-sig-help')) {
+      const help = document.createElement('div');
+      help.className = 'pl-sig-help p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-900 leading-relaxed';
+      help.innerHTML = '<b>How to sign:</b> 1) Tap <b>Draw / Create New Signature</b> and draw or type yours. 2) Tap your signature in the list to make it Active. 3) Tap on the page where it should go. To remove a placed signature, use the <b>Eraser</b>. Delete saved signatures with ✕.';
+      body.prepend(help);
+    }
+    Array.from(list.children).forEach((card, i) => {
+      const sig = state.savedSignatures[i]; if (!sig || card.querySelector('.pl-sig-del')) return;
+      const x = document.createElement('button');
+      x.className = 'pl-sig-del ml-2 w-7 h-7 rounded-full hover:bg-rose-100 text-rose-600 font-bold';
+      x.title = 'Delete this saved signature'; x.textContent = '✕';
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.savedSignatures = state.savedSignatures.filter(s => s.id !== sig.id);
+        if (state.selectedSignatureId === sig.id) state.selectedSignatureId = state.savedSignatures[0] ? state.savedSignatures[0].id : null;
+        schedulePersist(); renderToolPanel(); showToast('Signature deleted');
+      });
+      card.appendChild(x);
+    });
+  };
+
+  // ---------------------------------------------------------------------------
+  // Banner text and re-render hooks
+  // ---------------------------------------------------------------------------
+  const prevHeader = renderReaderHeader;
+  renderReaderHeader = function () {
+    prevHeader.apply(this, arguments);
+    const t = $('active-tool-banner-text'); if (!t) return;
+    const map = {
+      draw: 'Draw: drag to draw · choose colour and thickness in the pen box',
+      highlight: 'Highlight: press and drag across the words · tap a word to highlight it',
+      erase: 'Eraser: tap or drag over a highlight, drawing, note or signature to remove it',
+      redact: 'Redact: drag a box over private text, then tap Apply to black it out permanently',
+      sign: 'Sign: tap on the page to place your active signature'
+    };
+    if (map[state.cursorTool]) t.textContent = map[state.cursorTool];
+  };
+  const prevQuick = renderQuickTools;
+  renderQuickTools = function () { prevQuick.apply(this, arguments); setupButtons(); penBar(); };
+  const prevPages = renderPages;
+  renderPages = function () {
+    prevPages.apply(this, arguments);
+    styleAll(); prefetchModels(); penBar();
+    if (state.cursorTool === 'erase') layers().forEach(l => l.classList.add('pl-erase'));
+  };
+
+  // ---------------------------------------------------------------------------
+  // Saving: write drawings (with their thickness) and highlights (with their colour) into the PDF
+  // ---------------------------------------------------------------------------
+  const isVec = (a) => a.type === 'stroke' || a.type === 'highlight';
+  function stripDoc(doc) {
+    return { ...doc, pages: doc.pages.map(p => ({ ...p, annotations: (p.annotations || []).filter(a => !isVec(a)) })) };
+  }
+  const prevBuild = buildRealPdfBytes;
+  buildRealPdfBytes = async function (doc, options) {
+    const has = doc.pages.some(p => (p.annotations || []).some(isVec));
+    if (!has) return prevBuild.apply(this, arguments);
+    const bytes = await prevBuild.call(this, stripDoc(doc), options);
+    const lib = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+    const pages = lib.getPages();
+    doc.pages.forEach((p, i) => {
+      const pg = pages[i]; if (!pg) return;
+      const { width: pw, height: ph } = pg.getSize();
+      for (const a of (p.annotations || [])) {
+        if (a.type === 'highlight') {
+          const c = parseColor(a.color || 'rgba(253,224,71,0.45)');
+          pg.drawRectangle({ x: a.x / 100 * pw, y: ph - (a.y + a.h) / 100 * ph, width: a.w / 100 * pw, height: a.h / 100 * ph, color: PDFLib.rgb(c.r, c.g, c.b), opacity: Math.min(0.6, Math.max(0.3, c.a)), blendMode: PDFLib.BlendMode && PDFLib.BlendMode.Multiply });
+        } else if (a.type === 'stroke' && a.points && a.points.length) {
+          const c = parseColor(a.color || '#E1251B');
+          const pts = a.points.length === 1 ? [a.points[0], { x: a.points[0].x + 0.01, y: a.points[0].y }] : a.points;
+          const d = pts.map((pt, k) => `${k ? 'L' : 'M'}${(pt.x / 100 * pw).toFixed(2)} ${(pt.y / 100 * ph).toFixed(2)}`).join(' ');
+          pg.drawSvgPath(d, { x: 0, y: ph, borderColor: PDFLib.rgb(c.r, c.g, c.b), borderWidth: Math.max(0.3, (a.width || DEFAULT_W) / 100 * pw), borderLineCap: PDFLib.LineCapStyle && PDFLib.LineCapStyle.Round });
+        }
+      }
+    });
+    return await lib.save({ useObjectStreams: true });
+  };
+
+  // Image exports (PNG/JPG, OCR): draw strokes with their real thickness and highlights with their colour
+  const prevRaster = renderPageToOffscreenCanvas;
+  renderPageToOffscreenCanvas = async function (doc, page, pageIndex, scale) {
+    const vec = (page.annotations || []).filter(isVec);
+    if (!vec.length) return prevRaster.apply(this, arguments);
+    const canvas = await prevRaster.call(this, doc, { ...page, annotations: (page.annotations || []).filter(a => !isVec(a)) }, pageIndex, scale);
+    const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
+    for (const a of vec) {
+      if (a.type === 'highlight') {
+        ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = a.color || 'rgba(253,224,71,0.45)';
+        ctx.fillRect(a.x / 100 * W, a.y / 100 * H, a.w / 100 * W, a.h / 100 * H); ctx.restore();
+      } else if (a.points && a.points.length) {
+        ctx.save(); ctx.strokeStyle = a.color || '#E1251B'; ctx.lineWidth = Math.max(1, (a.width || DEFAULT_W) / 100 * W);
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
+        a.points.forEach((pt, k) => { const x = pt.x / 100 * W, y = pt.y / 100 * H; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+        if (a.points.length === 1) ctx.lineTo(a.points[0].x / 100 * W + 0.1, a.points[0].y / 100 * H);
+        ctx.stroke(); ctx.restore();
+      }
+    }
+    return canvas;
+  };
+
+  function init() { setupButtons(); renderQuickTools(); styleAll(); penBar(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();

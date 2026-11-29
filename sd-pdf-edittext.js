@@ -568,6 +568,8 @@
     if (on) showToast('Tap any text to edit it, or tap empty space to type new text');
   }
   window.sdpdfSetEditText = setEditMode;
+  window.sdpdfPageModel = pageModel;
+  window.sdpdfModelCached = (doc, i) => { const p = doc && doc.pages[i]; return p && p.sourcePdfDocId ? modelCache.get(p.sourcePdfDocId + ':' + p.sourcePageNumber) || null : null; };
 
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-cursor="text"], [data-pick-cursor="text"]');
