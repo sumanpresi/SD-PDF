@@ -190,30 +190,74 @@
     let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t));
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
   }
+  // Eraser radius in screen pixels (stays the same size on screen at any zoom, so zooming in = finer erasing)
+  state.eraserR = parseFloat(LS.get('eraserR', '6'));
+  const uidA = () => 'er' + Math.random().toString(36).slice(2, 9);
+
   function eraseAt(layer, page, clientX, clientY) {
     const r = layer.getBoundingClientRect();
-    const px = clientX - r.left, py = clientY - r.top;
-    const W = r.width, H = r.height;
-    const removed = [];
-    page.annotations = (page.annotations || []).filter(a => {
-      let hit = false;
-      if (a.type === 'stroke' && a.points) {
-        const tol = Math.max(10, ((a.width || DEFAULT_W) / 100) * W / 2 + 6);
-        for (let i = 1; i < a.points.length && !hit; i++) hit = distSeg(px, py, a.points[i - 1].x / 100 * W, a.points[i - 1].y / 100 * H, a.points[i].x / 100 * W, a.points[i].y / 100 * H) < tol;
-        if (a.points.length === 1) hit = Math.hypot(px - a.points[0].x / 100 * W, py - a.points[0].y / 100 * H) < tol;
-      } else if ((a.type === 'highlight' || (a.type === 'redact' && !a.applied)) && a.w != null) {
-        hit = px >= a.x / 100 * W - 4 && px <= (a.x + a.w) / 100 * W + 4 && py >= a.y / 100 * H - 4 && py <= (a.y + a.h) / 100 * H + 4;
-      } else if (a.type === 'text' || a.type === 'sign') {
-        const ax = a.x / 100 * W, ay = a.y / 100 * H;
-        hit = px >= ax - 6 && px <= ax + (a.type === 'sign' ? 160 : 12 + (a.text || '').length * 7) && py >= ay - 6 && py <= ay + (a.type === 'sign' ? 50 : 26);
+    const px = clientX - r.left, py = clientY - r.top, W = r.width, H = r.height, R = state.eraserR;
+    let changed = 0;
+    const out = [];
+    for (const a of (page.annotations || [])) {
+      // ---- drawn lines: cut out only the part under the eraser
+      if (a.type === 'stroke' && a.points && a.points.length) {
+        const half = ((a.width || DEFAULT_W) / 100) * W / 2;
+        const rr = R + half;
+        const pts = a.points.map(p => [p.x / 100 * W, p.y / 100 * H]);
+        let near = false;
+        for (let i = 0; i < pts.length && !near; i++) {
+          const b = pts[i + 1] || pts[i];
+          near = distSeg(px, py, pts[i][0], pts[i][1], b[0], b[1]) < rr;
+        }
+        if (!near) { out.push(a); continue; }
+        // add points only on the segments near the eraser, so the cut is exact
+        const dense = [];
+        const step = Math.max(0.75, R / 4);
+        for (let i = 0; i < pts.length; i++) {
+          dense.push(pts[i]);
+          const b = pts[i + 1]; if (!b) break;
+          if (distSeg(px, py, pts[i][0], pts[i][1], b[0], b[1]) > rr * 2.5) continue;
+          // add extra points only in the short stretch around the eraser
+          const dx = b[0] - pts[i][0], dy = b[1] - pts[i][1], d = Math.hypot(dx, dy);
+          if (d < step * 2) continue;
+          const t0 = ((px - pts[i][0]) * dx + (py - pts[i][1]) * dy) / (d * d), win = (rr * 2.5) / d;
+          const ta = Math.max(0, t0 - win), tb = Math.min(1, t0 + win), dt = step / d;
+          for (let t = Math.max(dt, Math.ceil(ta / dt) * dt); t < Math.min(1, tb); t += dt) dense.push([pts[i][0] + dx * t, pts[i][1] + dy * t]);
+        }
+        const segs = []; let seg = [];
+        for (const q of dense) {
+          if (Math.hypot(q[0] - px, q[1] - py) < rr) { if (seg.length) segs.push(seg); seg = []; }
+          else seg.push(q);
+        }
+        if (seg.length) segs.push(seg);
+        segs.filter(sg => sg.length >= 2).forEach(sg => out.push({ ...a, id: uidA(), points: sg.map(q => ({ x: q[0] / W * 100, y: q[1] / H * 100 })) }));
+        changed++;
+        continue;
       }
-      if (hit) removed.push(a);
-      return !hit;
-    });
-    // erasing one piece of a text highlight removes the whole highlight
-    const groups = new Set(removed.filter(a => a.group).map(a => a.group));
-    if (groups.size) page.annotations = page.annotations.filter(a => !(a.group && groups.has(a.group)));
-    // added text (Edit Text) can be erased too
+      // ---- highlights: remove only the slice under the eraser
+      if (a.type === 'highlight' && a.w != null) {
+        const x0 = a.x / 100 * W, x1 = (a.x + a.w) / 100 * W, y0 = a.y / 100 * H, y1 = (a.y + a.h) / 100 * H;
+        const cx = Math.max(x0, Math.min(px, x1)), cy = Math.max(y0, Math.min(py, y1));
+        if (Math.hypot(px - cx, py - cy) >= R) { out.push(a); continue; }
+        const cutL = px - R, cutR = px + R;
+        if (cutL - x0 > 1) out.push({ ...a, id: uidA(), w: (cutL - x0) / W * 100 });
+        if (x1 - cutR > 1) out.push({ ...a, id: uidA(), x: cutR / W * 100, w: (x1 - cutR) / W * 100 });
+        changed++;
+        continue;
+      }
+      // ---- objects (redaction marks, notes, signatures): removed only when tapped exactly on them
+      let hit = false;
+      if (a.type === 'redact' && !a.applied && a.w != null) {
+        hit = px >= a.x / 100 * W && px <= (a.x + a.w) / 100 * W && py >= a.y / 100 * H && py <= (a.y + a.h) / 100 * H;
+      } else if (a.type === 'text' || a.type === 'sign') {
+        const el = elementAtAnnotation(layer, a);
+        if (el) { const b = el.getBoundingClientRect(); hit = clientX >= b.left && clientX <= b.right && clientY >= b.top && clientY <= b.bottom; }
+      }
+      if (hit) changed++; else out.push(a);
+    }
+    page.annotations = out;
+    // text added with Edit Text: removed only when tapped exactly on it
     if (page.textEdits && page.textEdits.length) {
       const before = page.textEdits.length;
       page.textEdits = page.textEdits.filter(e => {
@@ -221,12 +265,37 @@
         const el = layer.parentElement && layer.parentElement.querySelector(`.pl-te-text[data-edit="${e.id}"]`);
         if (!el) return true;
         const b = el.getBoundingClientRect();
-        return !(clientX >= b.left - 4 && clientX <= b.right + 4 && clientY >= b.top - 4 && clientY <= b.bottom + 4);
+        return !(clientX >= b.left && clientX <= b.right && clientY >= b.top && clientY <= b.bottom);
       });
-      if (page.textEdits.length !== before) removed.push({});
+      changed += before - page.textEdits.length;
     }
-    return removed.length;
+    return changed;
   }
+  // Placed notes/signatures are positioned by their top-left corner; find their element on screen
+  function elementAtAnnotation(layer, a) {
+    const items = Array.from(layer.querySelectorAll('.placed-item'));
+    return items.find(el => Math.abs(parseFloat(el.style.left) - a.x) < 0.01 && Math.abs(parseFloat(el.style.top) - a.y) < 0.01) || null;
+  }
+
+  // Eraser circle that follows the finger / mouse
+  function eraserCursor(x, y, show) {
+    let c = $('pl-eraser-cursor');
+    if (!c) {
+      c = document.createElement('div'); c.id = 'pl-eraser-cursor';
+      c.style.cssText = 'position:fixed;z-index:60;pointer-events:none;border:1.5px solid #ef4444;background:rgba(239,68,68,.12);border-radius:999px;transform:translate(-50%,-50%);display:none';
+      document.body.appendChild(c);
+    }
+    const d = state.eraserR * 2;
+    c.style.width = c.style.height = d + 'px';
+    c.style.left = x + 'px'; c.style.top = y + 'px';
+    c.style.display = show ? 'block' : 'none';
+  }
+  document.addEventListener('pointermove', (ev) => {
+    if (state.cursorTool !== 'erase') { const c = $('pl-eraser-cursor'); if (c) c.style.display = 'none'; return; }
+    const over = ev.target.closest && ev.target.closest('.annotation-layer');
+    eraserCursor(ev.clientX, ev.clientY, !!over || !!erasing);
+  }, true);
+
   let erasing = null;
   document.addEventListener('pointerdown', (ev) => {
     if (state.cursorTool !== 'erase') return;
@@ -235,6 +304,7 @@
     const page = getActiveDoc().pages[pageIndexOf(layer)]; if (!page) return;
     try { layer.setPointerCapture(ev.pointerId); } catch (e) {}
     erasing = { layer, page, n: eraseAt(layer, page, ev.clientX, ev.clientY) };
+    eraserCursor(ev.clientX, ev.clientY, true);
     if (erasing.n) liveHide(layer, page);
   }, true);
   document.addEventListener('pointermove', (ev) => {
@@ -242,11 +312,11 @@
     const n = eraseAt(erasing.layer, erasing.page, ev.clientX, ev.clientY);
     if (n) { erasing.n += n; liveHide(erasing.layer, erasing.page); }
   }, true);
-  document.addEventListener('pointerup', () => {
+  document.addEventListener('pointerup', (ev) => {
     if (!erasing) return;
     const n = erasing.n; erasing = null;
-    if (n) { schedulePersist(); renderPages(); showToast(n === 1 ? 'Erased' : `Erased ${n} items`); }
-    else showToast('Nothing to erase here — tap on a highlight, drawing, note or signature');
+    if (ev.pointerType !== 'mouse') eraserCursor(0, 0, false);
+    if (n) { schedulePersist(); renderPages(); }
   }, true);
   let hideTimer = null;
   function liveHide() { clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (erasing) { const { layer, page } = erasing; renderPages(); const nl = layers()[pageIndexOf(layer)] || null; if (nl) erasing.layer = nl; erasing.page = page; } }, 60); }
@@ -277,7 +347,7 @@
   function penBar() {
     let el = $('pl-pen-bar');
     const tool = state.cursorTool;
-    if (tool !== 'draw' && tool !== 'highlight') { if (el) el.remove(); return; }
+    if (tool !== 'draw' && tool !== 'highlight' && tool !== 'erase') { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.id = 'pl-pen-bar'; document.body.appendChild(el); }
     if (tool === 'draw') {
       const presets = [['Thin', 0.15], ['Medium', 0.35], ['Thick', 0.7], ['Marker', 1.4]];
@@ -285,9 +355,13 @@
         <div style="display:flex;justify-content:space-between;gap:6px"><span class="lbl">Thickness</span><span id="pl-pen-pt">${(state.drawWidth * 5.95).toFixed(1)} pt</span></div>
         <div class="th">${presets.map(([n, w]) => `<button data-pw="${w}" title="${n}" class="${Math.abs(state.drawWidth - w) < 0.01 ? 'on' : ''}"><span style="display:block;width:70%;height:${Math.max(1, w * 4)}px;border-radius:9px;background:${state.drawColor}"></span></button>`).join('')}</div>
         <input type="range" min="0.08" max="2.5" step="0.01" value="${state.drawWidth}" data-pwr title="Thickness">`;
+    } else if (tool === 'erase') {
+      const sizes = [['Fine', 3], ['Small', 6], ['Medium', 12], ['Large', 24]];
+      el.innerHTML = `<div class="lbl">Eraser size</div><div class="th">${sizes.map(([n, r]) => `<button data-er="${r}" title="${n}" class="${state.eraserR === r ? 'on' : ''}"><span style="display:block;width:${Math.min(20, r * 2)}px;height:${Math.min(20, r * 2)}px;border-radius:99px;border:1.5px solid #ef4444;background:rgba(239,68,68,.15)"></span></button>`).join('')}</div>
+        <div class="help" style="font-weight:500;color:#64748b;line-height:1.35">Rub over any part of a line or highlight to erase just that part. Zoom in for very fine erasing.</div>`;
     } else {
       el.innerHTML = `<div class="lbl">Highlight colour</div><div class="row">${HL_COLORS.map(([n, c]) => `<button class="sw ${c === state.highlightColor ? 'on' : ''}" title="${n}" data-hc="${c}" style="background:${c.replace(/[\d.]+\)$/, '1)')}"></button>`).join('')}</div>
-        <div class="help" style="font-weight:500;color:#64748b;line-height:1.35">Press and drag across the words. Tap a word to highlight it. Use the Eraser to remove a highlight.</div>`;
+        <div class="help" style="font-weight:500;color:#64748b;line-height:1.35">Press and drag across the words. Tap a word to highlight it. Use the Eraser to rub out any part of a highlight.</div>`;
     }
     el.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { state.drawColor = b.dataset.pc; LS.set('penColor', state.drawColor); penBar(); });
     const pcc = el.querySelector('[data-pcc]'); if (pcc) pcc.oninput = (e) => { state.drawColor = e.target.value; LS.set('penColor', state.drawColor); };
@@ -295,6 +369,7 @@
     el.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => { state.drawWidth = +b.dataset.pw; LS.set('penWidth', state.drawWidth); penBar(); styleAll(); });
     const rng = el.querySelector('[data-pwr]'); if (rng) rng.oninput = (e) => { state.drawWidth = +e.target.value; LS.set('penWidth', state.drawWidth); $('pl-pen-pt').textContent = (state.drawWidth * 5.95).toFixed(1) + ' pt'; styleAll(); };
     if (rng) rng.onchange = () => penBar();
+    el.querySelectorAll('[data-er]').forEach(b => b.onclick = () => { state.eraserR = +b.dataset.er; LS.set('eraserR', state.eraserR); penBar(); });
     el.querySelectorAll('[data-hc]').forEach(b => b.onclick = () => { state.highlightColor = b.dataset.hc; LS.set('hlColor', state.highlightColor); penBar(); });
     placeBar();
   }
@@ -352,7 +427,7 @@
     const map = {
       draw: 'Draw: drag to draw · choose colour and thickness in the pen box',
       highlight: 'Highlight: press and drag across the words · tap a word to highlight it',
-      erase: 'Eraser: tap or drag over a highlight, drawing, note or signature to remove it',
+      erase: 'Eraser: rub over the part of a line or highlight you want to remove · tap a note or signature to delete it',
       redact: 'Redact: drag a box over private text, then tap Apply to black it out permanently',
       sign: 'Sign: tap on the page to place your active signature'
     };
