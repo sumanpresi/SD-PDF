@@ -34,36 +34,71 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
-      - name: Reuse the same signing key between builds
-        uses: actions/cache@v4
+      - uses: actions/setup-python@v5
         with:
-          path: ~/.android/debug.keystore
-          key: sdpdf-signing-key-v1
+          python-version: '3.12'
+
+      - name: Rebuild the permanent signing key from the passphrase secret
+        env:
+          SDPDF_SIGNING_PASSPHRASE: ${{ secrets.SDPDF_SIGNING_PASSPHRASE }}
+          SDPDF_KEYSTORE_B64: ${{ secrets.SDPDF_KEYSTORE_B64 }}
+          SDPDF_KEYSTORE_PASSWORD: ${{ secrets.SDPDF_KEYSTORE_PASSWORD }}
+        run: |
+          # The key is never stored in this public repo. It is rebuilt on every run from the
+          # SDPDF_SIGNING_PASSPHRASE repo secret (same passphrase = same key), so every APK
+          # installs over the previous one.
+          if [ -n "$SDPDF_SIGNING_PASSPHRASE" ]; then
+            python3 -m pip install --quiet "cryptography==50.0.1"
+            PW=$(python3 derive_signing_key.py sdpdf-signing.p12)
+          elif [ -n "$SDPDF_KEYSTORE_B64" ] && [ -n "$SDPDF_KEYSTORE_PASSWORD" ]; then
+            echo "$SDPDF_KEYSTORE_B64" | base64 -d > sdpdf-signing.p12
+            PW="$SDPDF_KEYSTORE_PASSWORD"
+          else
+            echo "::error title=Signing key missing::Add the repo secret SDPDF_SIGNING_PASSPHRASE (Settings > Secrets and variables > Actions), then run this workflow again. No APK is published without the permanent key, because it would not install over the app on your phone."
+            exit 1
+          fi
+          echo "::add-mask::$PW"
+          echo "SDPDF_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build the APK
-        env:
-          SDPDF_KEYSTORE_B64: ${{ secrets.SDPDF_KEYSTORE_B64 }}
-          SDPDF_KEYSTORE_PASSWORD: ${{ secrets.SDPDF_KEYSTORE_PASSWORD }}
         run: |
-          # Permanent signing key from the repo secrets (never stored in the repo), so every APK
-          # installs over the previous one.
-          if [ -n "$SDPDF_KEYSTORE_B64" ] && [ -n "$SDPDF_KEYSTORE_PASSWORD" ]; then
-            echo "$SDPDF_KEYSTORE_B64" | base64 -d > sdpdf-signing.p12
-          else
-            unset SDPDF_KEYSTORE_PASSWORD
-            echo "::warning title=Signing::SDPDF_KEYSTORE_B64 / SDPDF_KEYSTORE_PASSWORD secrets are not set - using a temporary key; this APK will not install over the previous one."
-          fi
           set -o pipefail
           gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log
           cp app/build/outputs/apk/debug/app-debug.apk SD-PDF.apk
+          # Stop if the APK was not signed with the permanent key (e.g. Gradle fell back to a debug key).
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs SD-PDF.apk | grep -q "CN=SD-PDF, O=sumanpresi" \
+            || { echo "::error title=Signing::The APK was not signed with the permanent SD-PDF key."; exit 1; }
           SHA=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs SD-PDF.apk | grep 'SHA-256 digest' | head -1 | awk '{print $NF}' | sed 's/../&:/g;s/:$//' | tr a-f A-F)
           echo "Signing certificate SHA-256: $SHA"
           echo "CERT_SHA256=$SHA" >> "$GITHUB_ENV"
           echo "::notice title=Signing certificate SHA-256::$SHA"
+          rm -f sdpdf-signing.p12
+
+      - name: Approve this key on the website (assetlinks.json)
+        working-directory: .
+        run: |
+          # Lets the app open the website full-screen without a browser bar. Only the public
+          # fingerprint is written; it is safe to publish.
+          if ! grep -q "$CERT_SHA256" .well-known/assetlinks.json; then
+            python3 - <<'PY'
+          import json, os
+          p = ".well-known/assetlinks.json"
+          data = json.load(open(p))
+          fps = data[0]["target"]["sha256_cert_fingerprints"]
+          fps.insert(0, os.environ["CERT_SHA256"])
+          json.dump(data, open(p, "w"), indent=2)
+          open(p, "a").write("\n")
+          PY
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .well-known/assetlinks.json
+            git commit -m "Website: approve the permanent APK signing key"
+            git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
 
       - name: Explain a failed build
         if: failure()
