@@ -22,6 +22,10 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 
 **Cloud**: Google Drive. Open any PDF, save a copy to the `SD-PDF` folder, or update the original.
 
+**Settings**: one screen for your Google account (sign in, switch, sign out), AI providers and API keys (Gemini, OpenAI, Claude, OpenRouter, Groq, Mistral, DeepSeek, xAI, Perplexity, Together, or any OpenAI-compatible server) with live model lists and a Test button, display (theme, text size, quick-tools bar), storage and privacy, settings backup, install and updates.
+
+**Galaxy Z Fold & multitasking**: adapts to the cover screen, inner screen, landscape, split screen, pop-up view and Flex mode; page controls always stay on screen; drop PDFs or photos from other apps to open them; press and hold a tab to reorder; two SD-PDF windows stay in sync.
+
 **App**: install to the home screen, works offline, opens PDFs from Files ("Open with"), receives PDFs and images from Android's Share menu.
 
 ## Files
@@ -30,6 +34,8 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 | --- | --- |
 | `index.html` | Core app (viewer, annotations, forms, signing, redaction, organize, export) |
 | `sd-pdf-plus.js` | Added tools: Drive, OCR, Liquid Mode, outline, split, insert, crop, watermark, header/footer, stamps, images to PDF, properties, print, assistant, settings |
+| `sd-pdf-settings.js` | Settings screen and the AI provider router used by the Assistant |
+| `sd-pdf-layout.js` | Fold / split-screen / pop-up layout, drag and drop, tab reordering, multi-window sync |
 | `sw.js` | Offline cache and share target |
 | `manifest.webmanifest` | Install, file handler, share target |
 

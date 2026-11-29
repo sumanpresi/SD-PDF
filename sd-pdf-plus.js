@@ -104,7 +104,7 @@
     { id: 'images', name: 'Images / Camera to PDF', desc: 'Many photos into one PDF', icon: 'images', color: 'text-pink-600 bg-pink-50' },
     { id: 'properties', name: 'Document Properties', desc: 'Title, author, keywords', icon: 'info', color: 'text-slate-700 bg-slate-100' },
     { id: 'print', name: 'Print', desc: 'Print with Android print service', icon: 'printer', color: 'text-zinc-700 bg-zinc-100' },
-    { id: 'settings', name: 'App Settings & Install', desc: 'Install app, Google, AI key', icon: 'settings', color: 'text-gray-700 bg-gray-100' }
+    { id: 'settings', name: 'Settings', desc: 'Account, AI keys, display, install', icon: 'settings', color: 'text-gray-700 bg-gray-100' }
   ];
   const PANELS = {};
 
@@ -149,6 +149,7 @@
   }
 
   function openTool(id) {
+    if (id === 'settings' && window.sdpdfOpenSettings) { window.sdpdfOpenSettings(); return; }
     if (id === 'liquid') { openLiquidMode(); return; }
     if (id === 'print') { printDoc(getActiveDoc()); return; }
     state.view = 'reader';
@@ -167,7 +168,7 @@
     signedIn() { return this.token && Date.now() < this.expires - 30000; },
     async ensureToken(prompt) {
       if (this.signedIn()) return this.token;
-      if (!cfg.clientId) throw new Error('Add your Google OAuth Client ID in App Settings first.');
+      if (!cfg.clientId) throw new Error('Add the Google OAuth Client ID in Settings › Account first.');
       await loadScript('https://accounts.google.com/gsi/client');
       for (let i = 0; i < 40 && !(window.google && google.accounts && google.accounts.oauth2); i++) await sleep(100);
       return new Promise((resolve, reject) => {
@@ -237,6 +238,7 @@
       return r.json();
     }
   };
+  window.sdpdfDrive = drive; window.sdpdfCfg = cfg;
   try { const t = JSON.parse(sessionStorage.getItem('sdpdf.gtoken') || 'null'); if (t && t.e > Date.now() && t.c === cfg.clientId) { drive.token = t.t; drive.expires = t.e; } else sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {}
 
   async function openFromDrive(file) {
@@ -252,7 +254,7 @@
     if (!navigator.onLine) { body.innerHTML = ui.note('You are offline. Google Drive needs the internet — connect and open this again. Everything else in SD-PDF works offline.', 'amber'); return; }
     const linked = drive.driveMap[doc.id];
     if (!cfg.clientId) {
-      body.innerHTML = ui.note('Google Drive needs your OAuth Client ID (from your LifePilot Google Cloud project). Add it in <strong>App Settings</strong>.', 'amber') + ui.btn('pl-go-settings', 'Open App Settings', 'slate', 'settings');
+      body.innerHTML = ui.note('Google Drive needs the SD-PDF Google sign-in Client ID. Add it in <strong>Settings › Account</strong>.', 'amber') + ui.btn('pl-go-settings', 'Open Settings', 'slate', 'settings');
       $('pl-go-settings').onclick = () => openTool('settings');
       return;
     }
@@ -827,8 +829,13 @@
     }).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, n);
   }
   async function askGemini(doc, prompt) {
-    const sents = await docSentences(doc);
+    await ensureAllTextExtracted(doc);
     let text = doc.pages.map((p, i) => `[Page ${i + 1}]\n${p.plainText || ''}`).join('\n\n');
+    if (window.sdpdfAI && window.sdpdfAI.ready()) {
+      const lim = window.sdpdfAI.contextLimit();
+      if (text.length > lim) text = text.slice(0, lim) + '\n\n[Document truncated to fit the model]';
+      return window.sdpdfAI.chat(`DOCUMENT "${doc.name}":\n${text}\n\nREQUEST: ${prompt}`, { system: 'You are a document assistant. Answer using only the document provided. Cite pages like (p. 3). Be concise. Use plain text with simple bullets.' });
+    }
     if (text.length > 400000) text = text.slice(0, 400000);
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.geminiModel)}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`;
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `You are a document assistant. Answer using only the document below. Cite pages like (p. 3). Be concise.\n\nDOCUMENT "${doc.name}":\n${text}\n\nREQUEST: ${prompt}` }] }] }) });
@@ -837,12 +844,14 @@
     return (j.candidates && j.candidates[0] && j.candidates[0].content.parts.map(p => p.text).join('')) || '(no answer)';
   }
   PANELS.assistant = (body, doc) => {
-    const useAI = !!cfg.geminiKey;
-    body.innerHTML = ui.note(useAI ? `Using <strong>Gemini (${esc(cfg.geminiModel)})</strong> with your own API key. Document text is sent to Google to answer.` : '<strong>On-device assistant:</strong> picks the most important sentences and finds answers in the text. Nothing leaves your phone. For written AI answers, add a Gemini API key in App Settings.', useAI ? 'fuchsia' : 'slate') +
+    const useAI = window.sdpdfAI ? window.sdpdfAI.ready() : !!cfg.geminiKey;
+    const aiLabel = window.sdpdfAI ? window.sdpdfAI.label() : `Gemini · ${cfg.geminiModel}`;
+    body.innerHTML = ui.note(useAI ? `Using <strong>${esc(aiLabel)}</strong> with your own API key. Document text is sent to that provider to answer. <button id="pl-as-set" class="underline font-semibold">Change</button>` : '<strong>On-device assistant:</strong> picks the most important sentences and finds answers in the text. Nothing leaves your phone. For written AI answers, add an API key (Gemini, ChatGPT, Claude and more) in <button id="pl-as-set" class="underline font-semibold">Settings › AI</button>.', useAI ? 'fuchsia' : 'slate') +
       `<div class="grid grid-cols-2 gap-2">${ui.btn('pl-as-sum', 'Summarize', 'fuchsia', 'sparkles')}${ui.btn2('pl-as-terms', 'Key terms', 'tags')}</div>` +
       `<div class="flex gap-2"><input id="pl-as-q" placeholder="Ask about this document…" class="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:border-fuchsia-500" /><button id="pl-as-ask" class="px-3 rounded-xl bg-fuchsia-600 text-white"><i data-lucide="send" class="w-4 h-4"></i></button></div>` +
       `<div id="pl-as-out" class="space-y-2"></div>`;
     const out = $('pl-as-out');
+    if ($('pl-as-set')) $('pl-as-set').onclick = () => { if (window.sdpdfOpenSettings) window.sdpdfOpenSettings('ai'); };
     const cite = (x) => `<button data-jump="${x.page}" class="w-full text-left p-2.5 rounded-xl border border-slate-200 hover:bg-fuchsia-50 text-xs leading-relaxed">${esc(x.s)} <span class="text-fuchsia-700 font-semibold whitespace-nowrap">p.${x.page + 1}</span></button>`;
     const wireJumps = () => out.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => jumpToPage(+b.dataset.jump));
     const loading = (m) => out.innerHTML = `<div class="text-xs text-slate-500">${m}</div>`;
@@ -850,7 +859,7 @@
     const aiOut = (txt) => {
       const html = esc(txt).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\(p\.?\s*(\d+)\)/g, (m, p) => `<button data-jump="${p - 1}" class="text-fuchsia-700 font-semibold">(p.${p})</button>`).replace(/\n/g, '<br>');
       out.innerHTML = `<div class="p-3 rounded-xl bg-fuchsia-50/60 border border-fuchsia-200 text-xs leading-relaxed select-text">${html}</div><button id="pl-as-copy" class="text-xs font-semibold text-slate-600">Copy</button>`;
-      $('pl-as-copy').onclick = () => navigator.clipboard.writeText(txt).then(() => showToast('Copied', 'success'));
+      $('pl-as-copy').onclick = () => navigator.clipboard.writeText(txt).then(() => showToast('Copied', 'success')).catch(() => showToast('Copy is blocked here — select the text instead', 'error'));
       wireJumps();
     };
     $('pl-as-sum').onclick = async () => {
@@ -866,7 +875,8 @@
     };
     $('pl-as-terms').onclick = async () => {
       loading('Finding key terms…');
-      const sents = await docSentences(doc); if (!sents.length) return empty();
+      let sents; try { sents = await docSentences(doc); } catch (e) { out.innerHTML = ui.note(esc(e.message), 'rose'); return; }
+      if (!sents.length) return empty();
       out.innerHTML = `<div class="flex flex-wrap gap-1.5">${keyTerms(sents, 24).map(([w, c]) => `<button data-term="${esc(w)}" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-fuchsia-100 text-xs">${esc(w)} <span class="text-slate-400">${c}</span></button>`).join('')}</div><div class="text-[11px] text-slate-500">Tap a term to search for it.</div>`;
       out.querySelectorAll('[data-term]').forEach(b => b.onclick = () => { const inp = $('search-input'); $('search-bar-row').classList.remove('hidden'); $('search-bar-row').classList.add('flex'); inp.value = b.dataset.term; inp.dispatchEvent(new Event('input', { bubbles: true })); });
     };

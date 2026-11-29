@@ -1,0 +1,369 @@
+/* SD-PDF Layout — makes the app fit every Galaxy Z Fold window:
+ *  • cover screen (narrow), inner screen (almost square), split screen, pop-up window, landscape,
+ *    Flex mode (half folded) — via classes on <html> that the CSS below reacts to;
+ *  • folding quick-tools bar so it never covers the page on narrow windows;
+ *  • page controls in the sub-bar that never scroll out of reach;
+ *  • drag & drop: drop PDFs / photos from other apps to open them, drag tabs to reorder;
+ *  • two SD-PDF windows side by side stay in sync instead of overwriting each other.
+ * Loaded last; uses the core app's globals (state, renderAll, renderTabs, renderQuickTools, …).
+ */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+  const toast = (m, t) => { try { showToast(m, t); } catch (e) {} };
+  const pref = (k, d) => { try { const v = localStorage.getItem('sdpdf.' + k); return v === null ? d : v; } catch (e) { return d; } };
+
+  // ---------------------------------------------------------------------------
+  // 1. Window classification
+  // ---------------------------------------------------------------------------
+  const mq = (q) => { try { return matchMedia(q).matches; } catch (e) { return false; } };
+  let info = {};
+  function classify() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const sw = screen.width, sh = screen.height;   // CSS px of the whole display
+    const fullW = Math.max(sw, sh), fullS = Math.min(sw, sh);
+    // A window clearly smaller than the display = split screen or pop-up window
+    const partial = (w * h) < (sw * sh) * 0.8 && !(Math.abs(w - sh) < 40 && Math.abs(h - sw) < 120);
+    const compact = w < 600, medium = w >= 600 && w < 1024, wide = w >= 1024, short = h < 500;
+    const flex = mq('(vertical-viewport-segments: 2)');
+    const book = mq('(horizontal-viewport-segments: 2)');
+    const squareDisplay = fullW / Math.max(1, fullS) < 1.35;   // Fold inner screen is nearly square
+    let label;
+    if (flex) label = 'Flex mode (half folded)';
+    else if (book) label = 'Book posture (two halves)';
+    else if (partial) label = 'Split screen or pop-up window';
+    else if (fullS < 600) label = w > h ? 'Cover screen — landscape' : 'Cover screen';
+    else if (squareDisplay) label = 'Inner screen (unfolded)';
+    else if (wide) label = 'Large screen';
+    else label = w > h ? 'Landscape' : 'Tablet';
+    let reader = false; try { reader = state.view === 'reader'; } catch (e) {}
+    const set = { 'lay-reader': reader && w < 768, 'lay-compact': compact, 'lay-medium': medium, 'lay-wide': wide, 'lay-short': short, 'win-partial': partial, 'fold-flex': flex, 'fold-book': book, 'lay-landscape': w > h };
+    Object.entries(set).forEach(([c, on]) => root.classList.toggle(c, !!on));
+    info = { w, h, label, mode: compact ? 'compact' : medium ? 'medium' : 'wide', partial, flex, book };
+    applyQuickTools();
+    const sz = $('sd-w-size'), md = $('sd-w-mode');
+    if (sz) sz.textContent = `${w} × ${h}`;
+    if (md) md.textContent = label;
+  }
+  let rT = null;
+  const onResize = () => { clearTimeout(rT); rT = setTimeout(classify, 80); };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+  if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
+  try { matchMedia('(vertical-viewport-segments: 2)').addEventListener('change', classify); matchMedia('(horizontal-viewport-segments: 2)').addEventListener('change', classify); } catch (e) {}
+  try { if (navigator.devicePosture) navigator.devicePosture.addEventListener('change', classify); } catch (e) {}
+
+  // ---------------------------------------------------------------------------
+  // 2. Quick-tools bar: fold it on small windows, with a toggle to open it
+  // ---------------------------------------------------------------------------
+  let userQt = null;   // what the person chose with the toggle this session
+  function effectiveQt() {
+    const p = root.dataset.quickTools || pref('ui.quickTools', 'auto');
+    if (p === 'hidden') return 'hidden';
+    if (userQt) return userQt;
+    if (p === 'expanded' || p === 'collapsed') return p;
+    return (root.classList.contains('lay-compact') || root.classList.contains('lay-short')) ? 'collapsed' : 'expanded';
+  }
+  function ensureQtToggle() {
+    const bar = $('floating-quick-tools'); if (!bar) return null;
+    let t = $('qt-toggle');
+    if (!t) {
+      t = document.createElement('button');
+      t.id = 'qt-toggle'; t.type = 'button';
+      t.className = 'p-2 rounded-xl text-slate-500 hover:bg-slate-100 transition';
+      t.addEventListener('click', () => { userQt = effectiveQt() === 'collapsed' ? 'expanded' : 'collapsed'; applyQuickTools(); });
+      bar.insertBefore(t, bar.firstChild);
+    }
+    return t;
+  }
+  function markActiveTool() {
+    let cur = 'select'; try { cur = state.cursorTool; } catch (e) {}
+    document.querySelectorAll('#floating-quick-tools .quick-tool-btn').forEach(b => b.classList.toggle('qt-active', b.dataset.cursor === cur));
+  }
+  function applyQuickTools() {
+    const t = ensureQtToggle();
+    const q = effectiveQt();
+    root.dataset.qt = q;
+    markActiveTool();
+    if (t) {
+      const want = q === 'collapsed' ? 'chevron-down' : 'chevron-up';
+      if (t.dataset.icon !== want) { t.dataset.icon = want; t.innerHTML = `<i data-lucide="${want}" class="w-4 h-4"></i>`; try { lucide.createIcons(); } catch (e) {} }
+      t.title = q === 'collapsed' ? 'Show all quick tools' : 'Fold quick tools';
+      t.setAttribute('aria-expanded', q !== 'collapsed');
+    }
+  }
+  try {
+    const prevAll = renderAll;
+    renderAll = function () { const r = prevAll.apply(this, arguments); try { root.classList.toggle('lay-reader', state.view === 'reader' && innerWidth < 768); } catch (e) {} return r; };
+  } catch (e) {}
+  try {
+    const prevQuick = renderQuickTools;
+    renderQuickTools = function () { const r = prevQuick.apply(this, arguments); applyQuickTools(); return r; };
+  } catch (e) {}
+
+  // ---------------------------------------------------------------------------
+  // 3. Drag & drop files from other apps (split screen, pop-up, desktop)
+  // ---------------------------------------------------------------------------
+  const isFileDrag = (e) => { const t = e.dataTransfer && e.dataTransfer.types; return !!t && Array.from(t).includes('Files'); };
+  let depth = 0;
+  function overlay(show) {
+    let o = $('sd-drop');
+    if (show && !o) {
+      o = document.createElement('div'); o.id = 'sd-drop';
+      o.innerHTML = '<div class="sd-drop-card"><i data-lucide="file-down" class="w-10 h-10"></i><div class="sd-drop-t">Drop to open in SD-PDF</div><div class="sd-drop-s">PDFs open as tabs · photos become PDFs</div></div>';
+      document.body.appendChild(o); try { lucide.createIcons(); } catch (e) {}
+    }
+    if (o) o.classList.toggle('on', !!show);
+  }
+  window.addEventListener('dragenter', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault(); depth++;
+    if (pref('dnd.enabled', '1') === '1') overlay(true);
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = pref('dnd.enabled', '1') === '1' ? 'copy' : 'none';
+  });
+  window.addEventListener('dragleave', (e) => { if (!isFileDrag(e)) return; depth = Math.max(0, depth - 1); if (!depth) overlay(false); });
+  window.addEventListener('drop', async (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault(); depth = 0; overlay(false);   // never let the browser replace the app with the file
+    if (pref('dnd.enabled', '1') !== '1') { toast('Drag and drop is turned off in Settings › Window & multitasking'); return; }
+    const files = Array.from(e.dataTransfer.files || []);
+    await openFiles(files);
+  });
+  async function openFiles(files) {
+    const pdfs = files.filter(f => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name));
+    const imgs = files.filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(f.name));
+    const skipped = files.length - pdfs.length - imgs.length;
+    if (!pdfs.length && !imgs.length) { toast(files.length ? 'Only PDFs and photos can be opened' : 'Nothing to open', 'error'); return; }
+    for (const f of pdfs) { try { await handleLocalPdfUpload(f); } catch (err) { toast(`Could not open ${f.name}: ${err.message}`, 'error'); } }
+    for (const f of imgs) { try { await handleScanImageUpload(f); } catch (err) { toast(`Could not open ${f.name}: ${err.message}`, 'error'); } }
+    if (skipped > 0) toast(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped (not a PDF or photo)`);
+  }
+  window.sdpdfOpenFiles = openFiles;
+
+  // Paste a PDF or picture (e.g. copied from Gallery / Files) to open it
+  document.addEventListener('paste', (e) => {
+    const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+    if (files.length) { e.preventDefault(); openFiles(files); }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4. Reorder document tabs by dragging (mouse/S Pen: native drag; finger: press and hold)
+  // ---------------------------------------------------------------------------
+  const finePointer = mq('(any-pointer: fine)');
+  function tabId(el) { const b = el && el.querySelector('[data-close-tab]'); return b ? b.dataset.closeTab : null; }
+  function moveTab(id, toIndex) {
+    const ids = state.openTabIds.slice(), from = ids.indexOf(id); if (from < 0) return;
+    ids.splice(from, 1); ids.splice(Math.max(0, Math.min(toIndex, ids.length)), 0, id);
+    if (ids.join() === state.openTabIds.join()) return;
+    state.openTabIds = ids; try { schedulePersist(); } catch (e) {}
+    try { renderTabs(); lucide.createIcons(); } catch (e) {}
+  }
+  function indexAt(bar, x, dragged) {
+    const tabs = Array.from(bar.children).filter(c => c !== dragged && tabId(c));
+    for (let i = 0; i < tabs.length; i++) { const r = tabs[i].getBoundingClientRect(); if (x < r.left + r.width / 2) return i; }
+    return tabs.length;
+  }
+  function decorateTabs() {
+    const bar = $('doc-tabs-bar'); if (!bar) return;
+    Array.from(bar.children).forEach(tab => {
+      const id = tabId(tab); if (!id || tab.dataset.dnd) return;
+      tab.dataset.dnd = '1';
+      tab.addEventListener('contextmenu', (e) => e.preventDefault());
+      if (finePointer) {
+        tab.draggable = true;
+        tab.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-sdpdf-tab', id); e.dataTransfer.effectAllowed = 'move'; tab.classList.add('sd-tab-dragging'); });
+        tab.addEventListener('dragend', () => tab.classList.remove('sd-tab-dragging'));
+      }
+      // Finger: press and hold ~0.4 s, then slide
+      let timer = null, dragging = false, startX = 0, startY = 0, pid = null;
+      tab.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' || e.target.closest('[data-close-tab]')) return;
+        startX = e.clientX; startY = e.clientY; pid = e.pointerId;
+        timer = setTimeout(() => { dragging = true; tab.classList.add('sd-tab-dragging'); try { navigator.vibrate && navigator.vibrate(15); } catch (er) {} }, 420);
+      });
+      tab.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== pid) return;
+        if (!dragging) { if (Math.hypot(e.clientX - startX, e.clientY - startY) > 8) { clearTimeout(timer); timer = null; } return; }
+        const bar2 = $('doc-tabs-bar'); const r = bar2.getBoundingClientRect();
+        if (e.clientX < r.left + 24) bar2.scrollLeft -= 12; else if (e.clientX > r.right - 24) bar2.scrollLeft += 12;
+        const idx = indexAt(bar2, e.clientX, tab);
+        const tabs = Array.from(bar2.children).filter(c => c !== tab && tabId(c));
+        bar2.insertBefore(tab, tabs[idx] || null);   // live preview
+      });
+      const end = (e) => {
+        if (e.pointerId !== pid) return;
+        clearTimeout(timer); timer = null; pid = null;
+        if (!dragging) return;
+        dragging = false; tab.classList.remove('sd-tab-dragging');
+        const order = Array.from($('doc-tabs-bar').children).map(tabId).filter(Boolean);
+        moveTab(id, order.indexOf(id));
+        tab.dataset.justDragged = '1'; setTimeout(() => delete tab.dataset.justDragged, 300);
+      };
+      tab.addEventListener('pointerup', end); tab.addEventListener('pointercancel', end);
+      // Don't open the tab when a drag just finished
+      tab.addEventListener('click', (e) => { if (tab.dataset.justDragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    });
+  }
+  // While a finger-drag is active, stop the tab strip from scrolling instead
+  document.addEventListener('touchmove', (e) => { if (document.querySelector('#doc-tabs-bar .sd-tab-dragging')) e.preventDefault(); }, { passive: false });
+  function wireTabBar() {
+    const bar = $('doc-tabs-bar'); if (!bar || bar.dataset.dnd) return;
+    bar.dataset.dnd = '1';
+    bar.addEventListener('dragover', (e) => { if (Array.from(e.dataTransfer.types).includes('text/x-sdpdf-tab')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } });
+    bar.addEventListener('drop', (e) => {
+      const id = e.dataTransfer.getData('text/x-sdpdf-tab'); if (!id) return;
+      e.preventDefault();
+      const dragged = Array.from(bar.children).find(c => tabId(c) === id);
+      moveTab(id, indexAt(bar, e.clientX, dragged));
+    });
+  }
+  try {
+    const prevTabs = renderTabs;
+    renderTabs = function () { const r = prevTabs.apply(this, arguments); decorateTabs(); return r; };
+  } catch (e) {}
+
+  // ---------------------------------------------------------------------------
+  // 5. Two SD-PDF windows (split screen) share one saved workspace. When the other window
+  //    saves, this one reloads the workspace the next time it is used, instead of later
+  //    overwriting the other window's changes with its own stale copy.
+  // ---------------------------------------------------------------------------
+  const WIN = Math.random().toString(36).slice(2);
+  let stale = false, syncing = false;
+  try {
+    const prevPersist = persistStateNow;
+    persistStateNow = async function () {
+      const ok = await prevPersist.apply(this, arguments);
+      try { if (ok && !state.ephemeralMode) localStorage.setItem('sdpdf.lastSave', JSON.stringify({ w: WIN, t: Date.now() })); } catch (e) {}
+      return ok;
+    };
+  } catch (e) {}
+  window.addEventListener('storage', (e) => {
+    if (e.key !== 'sdpdf.lastSave' || !e.newValue) return;
+    try { if (JSON.parse(e.newValue).w === WIN) return; } catch (err) { return; }
+    stale = true;
+    if (document.visibilityState === 'visible' && document.hasFocus()) resync();
+  });
+  window.addEventListener('focus', () => { if (stale) resync(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && stale) resync(); });
+  document.addEventListener('pointerdown', (e) => { if (stale && !(e.target.closest && e.target.closest('#pdf-viewport, #sd-settings'))) resync(); }, true);
+  async function resync() {
+    if (!stale || syncing) return;
+    try { if (state.ephemeralMode) { stale = false; return; } } catch (e) { return; }
+    syncing = true; stale = false;
+    try {
+      const saved = await idbGet(IDB_META_STORE, 'workspace_state');
+      if (!saved || !Array.isArray(saved.docs)) return;
+      const old = {}; state.docs.forEach(d => old[d.id] = d);
+      for (const d of saved.docs) {
+        if (d.type !== 'pdf-binary') continue;
+        const o = old[d.id];
+        const changed = !rawBytesRegistry[d.id] || !o || o.sizeLabel !== d.sizeLabel || o.pages.length !== d.pages.length || o.modified !== d.modified;
+        if (!changed) continue;
+        try {
+          const bytes = await idbGet(IDB_PDF_STORE, d.id);
+          if (bytes && bytes.byteLength) {
+            const u8 = new Uint8Array(bytes); rawBytesRegistry[d.id] = u8;
+            if (window.pdfjsLib) pdfJsRegistry[d.id] = await pdfjsLib.getDocument({ data: u8.slice(0) }).promise;
+          }
+        } catch (e) {}
+      }
+      state.docs = saved.docs;
+      if (Array.isArray(saved.openTabIds)) state.openTabIds = saved.openTabIds.filter(id => state.docs.some(d => d.id === id));
+      if (saved.theme) state.theme = saved.theme;
+      if (Array.isArray(saved.savedSignatures)) state.savedSignatures = saved.savedSignatures;
+      if (saved.selectedSignatureId) state.selectedSignatureId = saved.selectedSignatureId;
+      if (saved.formValues && typeof saved.formValues === 'object') state.formValues = saved.formValues;
+      if (!state.docs.some(d => d.id === state.activeDocId)) { state.activeDocId = state.openTabIds[0] || (state.docs[0] && state.docs[0].id); state.currentPage = 0; }
+      if (!state.openTabIds.length && state.view === 'reader') state.view = 'home';
+      renderAll();
+      toast('Updated with changes from your other SD-PDF window');
+    } catch (e) {
+      console.warn('window sync', e);
+    } finally { syncing = false; }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. Styles
+  // ---------------------------------------------------------------------------
+  const css = document.createElement('style');
+  css.textContent = `
+  /* Safe areas (camera cut-out on the cover screen, gesture bar) */
+  body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+  body>header{padding-top:env(safe-area-inset-top)}
+  body>nav.fixed{height:calc(3.5rem + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom)}
+
+  /* Sub-bar: mode pills scroll, page / zoom / save controls always stay visible */
+  #reader-subbar{overflow:hidden!important}
+  #reader-subbar>div:first-child{flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent);padding-right:14px}
+  #reader-subbar>div:first-child::-webkit-scrollbar{display:none}
+  #reader-subbar>div:last-child{flex-shrink:0}
+  #reader-subbar .mode-pill,#reader-subbar [data-plus-pill]{white-space:nowrap;flex-shrink:0}
+
+  /* Header: give document tabs room on narrower windows */
+  html.lay-compact #btn-liquid-top{display:none!important}
+  html.lay-medium #btn-ephemeral-badge,html.lay-compact #btn-ephemeral-badge{display:none!important}
+  html.lay-compact #doc-tabs-bar>div{max-width:128px}
+  html.lay-compact.lay-reader #btn-brand-home{display:none!important}   /* Home is in the bottom bar */
+  @media (max-width:440px){ #pl-save-state{max-width:21px;overflow:hidden;padding-left:5px!important;padding-right:5px!important} }
+  #doc-tabs-bar>div.sd-tab-dragging{opacity:.75;transform:scale(1.06);box-shadow:0 4px 14px rgba(0,0,0,.18);outline:2px solid #2563eb;z-index:5}
+
+  /* Quick tools: folded state shows only the active tool + the toggle */
+  html[data-qt="collapsed"] #floating-quick-tools>:not(#qt-toggle):not(.qt-active){display:none!important}
+  html[data-qt="hidden"] #floating-quick-tools{display:none!important}
+  #floating-quick-tools{max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
+  #floating-quick-tools::-webkit-scrollbar{display:none}
+  html.lay-compact #floating-quick-tools{top:10px;left:8px}
+
+  /* Short windows: landscape cover screen, small pop-up windows */
+  html.lay-short body>header .h-12{height:40px}
+  html.lay-short #reader-subbar{padding-top:2px;padding-bottom:2px}
+  html.lay-short #tool-panel{max-height:calc(100% - 3.5rem)}
+  html.lay-short #pdf-viewport{padding-top:10px}
+
+  /* Inner screen / medium windows: slimmer side panels leave the page more room */
+  @media (min-width:768px) and (max-width:1023px){
+    #tool-panel{width:18rem!important}
+    #left-drawer{width:14rem!important}
+  }
+
+  /* Pop-up and split windows below the md breakpoint keep the bottom sheet, but never taller than the window */
+  html.win-partial #tool-panel{max-height:calc(100% - 4rem)}
+
+  /* Flex mode (half folded, hinge across the middle): page on top, tools on the bottom half */
+  @media (vertical-viewport-segments:2){
+    #tool-panel:not(.hidden){position:fixed!important;inset:auto 0 0 0!important;top:env(viewport-segment-top 0 1)!important;width:auto!important;max-height:none!important;border-radius:0!important;z-index:35}
+    #pdf-viewport{padding-bottom:calc(100vh - env(viewport-segment-bottom 0 0, 50vh))!important}
+    body>nav.fixed{display:none!important}
+  }
+  /* Book posture (hinge down the middle): tool panel fills the right half */
+  @media (horizontal-viewport-segments:2) and (min-width:768px){
+    #tool-panel:not(.hidden){width:calc(100vw - env(viewport-segment-left 1 0, 50vw))!important}
+  }
+
+  /* Drop overlay */
+  #sd-drop{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(37,99,235,.12);backdrop-filter:blur(2px);pointer-events:none}
+  #sd-drop.on{display:flex}
+  #sd-drop .sd-drop-card{margin:16px;padding:28px 24px;border:3px dashed #2563eb;border-radius:24px;background:rgba(255,255,255,.95);color:#1d4ed8;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 10px 40px rgba(0,0,0,.15)}
+  #sd-drop .sd-drop-t{font-weight:800;font-size:16px;color:#0f172a}
+  #sd-drop .sd-drop-s{font-size:12px;color:#475569}
+
+  html.sd-reduce-motion *{animation-duration:0s!important;transition-duration:0s!important}
+  `;
+  document.head.appendChild(css);
+
+  window.sdpdfLayout = {
+    info: () => ({ ...info }),
+    refresh: classify,
+    resetQuickTools: () => { userQt = null; applyQuickTools(); }
+  };
+
+  function init() { classify(); wireTabBar(); decorateTabs(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  setTimeout(() => { classify(); wireTabBar(); decorateTabs(); }, 1500);
+})();
