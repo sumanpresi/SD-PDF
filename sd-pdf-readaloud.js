@@ -85,7 +85,10 @@
       const prev = pt.lines[li - 1];
       const firstWord = (ln.words.find(w => w.t) || {}).t || '';
       const bullet = BULLET.test(firstWord) || LEAD.test(firstWord);
-      if (cur && (bullet || (prev && ln.h && prev.h && (ln.v - (prev.v + prev.h) > Math.min(ln.h, prev.h) * 0.9 || prev.h > ln.h * 1.25 || ln.h > prev.h * 1.25 || ln.u > prev.u + prev.w || ln.v + ln.h < prev.v)))) flush();
+      // A line that starts with a small letter carries on the sentence above it.
+      const continues = /^[a-z(]/.test(firstWord.replace(LEAD, '')) && !bullet;
+      const newBlock = prev && ln.h && prev.h && (ln.v - (prev.v + prev.h) > Math.max(ln.h, prev.h) * 1.1 || prev.h > ln.h * 1.6 || ln.h > prev.h * 1.6 || ln.u > prev.u + prev.w || ln.v + ln.h < prev.v);
+      if (cur && (bullet || (newBlock && !continues))) flush();
       ln.words.forEach((w, wi) => {
         if (!w.t) return;
         const said = w.t.replace(LEAD, '');
