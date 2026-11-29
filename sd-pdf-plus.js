@@ -177,7 +177,7 @@
           callback: (resp) => {
             if (resp.error) { reject(new Error(resp.error_description || resp.error)); return; }
             this.token = resp.access_token; this.expires = Date.now() + (resp.expires_in || 3600) * 1000;
-            try { sessionStorage.setItem('sdpdf.gtoken', JSON.stringify({ t: this.token, e: this.expires })); } catch (e) {}
+            try { sessionStorage.setItem('sdpdf.gtoken', JSON.stringify({ t: this.token, e: this.expires, c: cfg.clientId })); } catch (e) {}
             resolve(this.token);
           },
           error_callback: (err) => reject(new Error(err && err.message ? err.message : 'Google sign-in was closed'))
@@ -237,7 +237,7 @@
       return r.json();
     }
   };
-  try { const t = JSON.parse(sessionStorage.getItem('sdpdf.gtoken') || 'null'); if (t && t.e > Date.now()) { drive.token = t.t; drive.expires = t.e; } } catch (e) {}
+  try { const t = JSON.parse(sessionStorage.getItem('sdpdf.gtoken') || 'null'); if (t && t.e > Date.now() && t.c === cfg.clientId) { drive.token = t.t; drive.expires = t.e; } else sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {}
 
   async function openFromDrive(file) {
     showToast(`Downloading ${file.name} from Drive…`);
