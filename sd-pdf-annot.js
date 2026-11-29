@@ -33,6 +33,10 @@
     #pl-pen-bar .th button { flex:1; height:26px; border-radius:8px; border:1px solid #e2e8f0; display:flex; align-items:center; justify-content:center; }
     #pl-pen-bar .th button.on { border-color:#2563eb; background:#eff6ff; }
     .pl-erase-hit { outline: 2px dashed #ef4444; outline-offset: 1px; }
+    /* The tool banner floats over the page instead of pushing it down, so the toolbar never jumps */
+    header { position: relative; }
+    #active-tool-banner { position: absolute; left: 0; right: 0; top: 100%; z-index: 26; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
+    #floating-quick-tools { top: 44px !important; }
     @media (max-width: 700px) {
       #pl-pen-bar { left:8px !important; right:8px; top:auto !important; bottom:64px; width:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:6px 8px; gap:6px; }
       #pl-pen-bar .lbl, #pl-pen-bar .help { display:none; }
