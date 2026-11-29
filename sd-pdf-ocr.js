@@ -297,4 +297,5 @@
   }
   window.sdpdfOcrPanel = panel;
   window.sdpdfOcrRecognize = recognize;
+  window.sdpdfOcrNormalize = normalize;
 })();
