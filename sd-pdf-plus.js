@@ -14,6 +14,8 @@
     get(k, d) { try { const v = localStorage.getItem('sdpdf.' + k); return v === null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('sdpdf.' + k, v); } catch (e) {} }
   };
+  // Moved from the shared LifePilot sign-in setup to SD-PDF's own: forget the old saved client ID
+  try { if (localStorage.getItem('sdpdf.googleClientId') === '802821811865-n3l99l05scl1k2pv3bs2uctrd129p7k8.apps.googleusercontent.com') { localStorage.removeItem('sdpdf.googleClientId'); sessionStorage.removeItem('sdpdf.gtoken'); } } catch (e) {}
   const cfg = {
     get clientId() { return LS.get('googleClientId', DEFAULT_GOOGLE_CLIENT_ID); },
     get geminiKey() { return LS.get('geminiKey', ''); },

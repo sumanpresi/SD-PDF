@@ -35,4 +35,4 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 
 ## Google Drive setup
 
-Set the OAuth Web client ID in `index.html` (`window.SDPDF_GOOGLE_CLIENT_ID`) or in the app under **App Settings**. Add the Vercel address to that client's **Authorized JavaScript origins**, and turn on the Drive API in the same Google Cloud project.
+SD-PDF has its own Google Cloud project, **SD-PDF** (`sd-pdf-516211`), whose sign-in screen is named "SD-PDF". The OAuth Web client ID is set in `index.html` (`window.SDPDF_GOOGLE_CLIENT_ID`) and only accepts `https://sd-pdf.vercel.app`. The project is in **Testing**; add any other Google account that should sign in under Google Auth Platform › Audience › Test users.
