@@ -72,25 +72,34 @@
     return out;
   }
   // Sentences (max ~220 characters) with the character offset of every word.
+  // Bullets and symbols that a voice would read out loud ("registered", "bullet"…) or that OCR invents.
+  const BULLET = /^[®©•●▪■□◆◇►▶➢➤✓✔∙·◦⁃‣❖❏☐☑▫▸→\-–—*>o|\\\/~_=+]+$/;
+  const LEAD = /^[®©•●▪■□◆◇►▶➢➤✓✔∙·◦⁃‣❖❏☐☑▫▸→]+/;
+  const speakable = t => !/^[^\p{L}\p{N}&%₹$@#]+$/u.test(t);
+  // Sentences in the order they are written: a new heading, paragraph or bullet point starts a new one;
+  // long sentences are split at a comma, never in the middle of a phrase if it can be helped.
   function chunksOf(pt) {
     const chunks = []; let cur = null;
     const flush = () => { if (cur && cur.words.length) chunks.push(cur); cur = null; };
     pt.lines.forEach((ln, li) => {
-      // A heading or a new paragraph starts a new sentence even without a full stop.
       const prev = pt.lines[li - 1];
-      if (cur && prev && ln.h && prev.h && (ln.v - (prev.v + prev.h) > Math.min(ln.h, prev.h) * 0.9 || prev.h > ln.h * 1.25 || ln.h > prev.h * 1.25 || ln.u > prev.u + prev.w || ln.v + ln.h < prev.v)) flush();
+      const firstWord = (ln.words.find(w => w.t) || {}).t || '';
+      const bullet = BULLET.test(firstWord) || LEAD.test(firstWord);
+      if (cur && (bullet || (prev && ln.h && prev.h && (ln.v - (prev.v + prev.h) > Math.min(ln.h, prev.h) * 0.9 || prev.h > ln.h * 1.25 || ln.h > prev.h * 1.25 || ln.u > prev.u + prev.w || ln.v + ln.h < prev.v)))) flush();
       ln.words.forEach((w, wi) => {
-      if (!w.t) return;
-      if (!cur) cur = { text: '', words: [] };
-      if (cur.text) cur.text += ' ';
-      cur.words.push({ li, wi, start: cur.text.length, end: cur.text.length + w.t.length });
-      cur.text += w.t;
-      if (/[.?!।॥:;]["'”’)]*$/.test(w.t) && cur.text.length > 25 || cur.text.length > 220) flush();
+        if (!w.t) return;
+        const said = w.t.replace(LEAD, '');
+        if (!said || !speakable(said)) return;                        // bullet / stray symbol: highlight nothing, say nothing
+        if (!cur) cur = { text: '', words: [] };
+        if (cur.text) cur.text += ' ';
+        cur.words.push({ li, wi, start: cur.text.length, end: cur.text.length + said.length });
+        cur.text += said;
+        const n = cur.text.length;
+        if ((/[.?!।॥]["'”’)]*$/.test(said) && n > 25) || (/[,;:]["'”’)]*$/.test(said) && n > 200) || n > 380) flush();
       });
     });
     flush();
-    // Speak sensible text: drop lone bullets / symbols
-    return chunks.filter(c => /[\p{L}\p{N}]/u.test(c.text));
+    return chunks.filter(c => /[\p{L}\p{N}]/u.test(c.text) && c.text.replace(/[^\p{L}]/gu, '').length >= 2);
   }
 
   // ------------------------------------------------------------------ highlight on the page
@@ -146,6 +155,8 @@
     }));
     return bestD < 0.06 ? { pt, chunks, ci: best } : null;
   }
+  let lastSel = 0;
+  document.addEventListener('selectionchange', () => { const s = getSelection(); if (s && !s.isCollapsed) lastSel = Date.now(); });
   function pageIndexOfNode(n) {
     const wrap = n && (n.nodeType === 1 ? n : n.parentElement)?.closest('[id^="pdf-page-wrap-"]');
     return wrap ? parseInt(wrap.id.replace('pdf-page-wrap-', ''), 10) : -1;
@@ -222,7 +233,7 @@
     let from = null;
     try {
       const sel = getSelection();
-      if (sel && !sel.isCollapsed && sel.rangeCount) {
+      if (sel && !sel.isCollapsed && sel.rangeCount && Date.now() - lastSel < 60000) {
         const pi = pageIndexOfNode(sel.anchorNode);
         const rect = sel.getRangeAt(0).getClientRects()[0];
         if (pi >= 0 && rect) from = await chunkAt(pi, rect.left + 2, rect.top + rect.height / 2);
