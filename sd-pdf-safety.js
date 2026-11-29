@@ -348,6 +348,16 @@
   // ===========================================================================
   // Start
   // ===========================================================================
+  // Rename the old built-in sample ("Acrobat-Welcome.pdf") for people who already have it saved.
+  const prevRenderAllName = renderAll;
+  renderAll = function () {
+    try {
+      const d = (state.docs || []).find(x => x.id === 'doc-welcome' && x.name === 'Acrobat-Welcome.pdf');
+      if (d) { d.name = 'SD-PDF-Welcome.pdf'; setTimeout(() => { try { schedulePersist(); } catch (e) {} }, 0); }
+    } catch (e) {}
+    return prevRenderAllName.apply(this, arguments);
+  };
+
   const prevQuick = renderQuickTools;
   renderQuickTools = function () { prevQuick.apply(this, arguments); setupUndoButtons(); updateUndoButtons(); };
   function init() {
