@@ -113,7 +113,7 @@
             </intent-filter>
         </activity>
 
-        <!-- "Open PDF" button: shows My Files (or the system file picker) instead of Camera / Files -->
+        <!-- "Open PDF" button: lists the file apps (FoldFiles, My Files, Files…) instead of Camera / Files -->
         <activity
             android:name=".PickPdfActivity"
             android:exported="true"
@@ -157,6 +157,7 @@
     </application>
 
     <queries>
+        <package android:name="com.foldfiles.app" />
         <package android:name="com.sec.android.app.myfiles" />
         <intent>
             <action android:name="android.intent.action.GET_CONTENT" />
