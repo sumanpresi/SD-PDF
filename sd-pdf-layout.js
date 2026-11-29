@@ -289,10 +289,38 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 5b. Pinch with two fingers zooms only the PDF page, never the whole app.
+  //     Android's "Force enable zoom" accessibility option ignores user-scalable=no, so the
+  //     browser's own pinch-zoom is also switched off with touch-action (CSS below) and any
+  //     two-finger gesture that the page-zoom code does not handle is cancelled here.
+  // ---------------------------------------------------------------------------
+  const inViewport = (t) => !!(t && t.closest && t.closest('#pdf-viewport'));
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 1 && e.cancelable && !e.defaultPrevented) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 1 && e.cancelable && !inViewport(e.target)) e.preventDefault();
+  }, { passive: false });
+  ['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
+  // If the app is already zoomed (e.g. from before this fix), snap it back to normal size.
+  function resetAppZoom() {
+    const vv = window.visualViewport; if (!vv || vv.scale <= 1.01) return;
+    const m = document.querySelector('meta[name=viewport]'); if (!m) return;
+    const c = m.getAttribute('content');
+    m.setAttribute('content', c.replace(/initial-scale=[\d.]+/, 'initial-scale=1.01'));
+    requestAnimationFrame(() => m.setAttribute('content', c));
+  }
+  if (window.visualViewport) visualViewport.addEventListener('resize', () => setTimeout(resetAppZoom, 250));
+  setTimeout(resetAppZoom, 500);
+
+  // ---------------------------------------------------------------------------
   // 6. Styles
   // ---------------------------------------------------------------------------
   const css = document.createElement('style');
   css.textContent = `
+  /* No browser pinch-zoom of the app; pinch on the PDF is handled by the page-zoom code */
+  html,body{touch-action:pan-x pan-y;-ms-touch-action:pan-x pan-y}
+
   /* Safe areas (camera cut-out on the cover screen, gesture bar) */
   body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
   body>header{padding-top:env(safe-area-inset-top)}

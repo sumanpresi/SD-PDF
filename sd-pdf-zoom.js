@@ -178,8 +178,12 @@
     let pinch = null, pinchEndedAt = 0;
     const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
-    v.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 2) return;
+    // Listen on the whole document so a pinch still zooms the page when one finger lands on the
+    // floating tools or the page margin; it only starts when at least one finger is on the PDF area.
+    const onPdf = (t) => { const el = t && t.target; return !!(el && el.closest && el.closest('#pdf-viewport')); };
+    document.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 2 || !v.isConnected || !v.offsetParent) return;
+      if (!Array.from(e.touches).some(onPdf)) return;
       const [a, b] = e.touches, m = mid(a, b), r = v.getBoundingClientRect();
       pinch = { d0: Math.max(10, dist(a, b)), z0: state.zoom, m0: m, s: 1, dx: 0, dy: 0 };
       const ox = v.scrollLeft + (m.x - r.left) - c.offsetLeft;
@@ -189,7 +193,7 @@
       c.style.willChange = 'transform';
       e.preventDefault();
     }, { passive: false });
-    v.addEventListener('touchmove', (e) => {
+    document.addEventListener('touchmove', (e) => {
       if (!pinch || e.touches.length !== 2) return;
       e.preventDefault();
       const [a, b] = e.touches, m = mid(a, b);
@@ -206,8 +210,8 @@
       v.scrollLeft -= p.dx; v.scrollTop -= p.dy;
       lastTap = 0; pinchEndedAt = Date.now();
     };
-    v.addEventListener('touchend', endPinch);
-    v.addEventListener('touchcancel', endPinch);
+    document.addEventListener('touchend', endPinch);
+    document.addEventListener('touchcancel', endPinch);
 
     // Double-tap (touch) or double-click (mouse) in Select mode: zoom to 200% / back to fit
     let lastTap = 0, lastX = 0, lastY = 0;

@@ -7,7 +7,7 @@
  */
 (function () {
   'use strict';
-  const APP_VERSION = 'v24';
+  const APP_VERSION = 'v25';
   window.SDPDF_VERSION = APP_VERSION;
 
   const $ = (id) => document.getElementById(id);
