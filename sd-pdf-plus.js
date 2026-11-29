@@ -325,56 +325,7 @@
     ocrWorker = await Tesseract.createWorker(lang, 1, { logger: m => onProgress && onProgress(m) });
     ocrLang = lang; return ocrWorker;
   }
-  PANELS.ocr = (body, doc) => {
-    body.innerHTML = ui.note('Finds the words in scanned or photographed pages so you can <strong>search, copy, read aloud and summarize</strong> them. Runs on your phone; the first run downloads the language data (about 10–20 MB).', 'emerald') +
-      ui.select('pl-ocr-lang', 'Language', [['eng', 'English'], ['hin', 'Hindi'], ['ben', 'Bengali'], ['eng+hin', 'English + Hindi'], ['eng+ben', 'English + Bengali'], ['tam', 'Tamil'], ['tel', 'Telugu'], ['mar', 'Marathi'], ['guj', 'Gujarati'], ['kan', 'Kannada'], ['mal', 'Malayalam'], ['ori', 'Odia'], ['pan', 'Punjabi'], ['urd', 'Urdu'], ['spa', 'Spanish'], ['fra', 'French'], ['deu', 'German']], LS.get('ocrLang', 'eng')) +
-      ui.pagesScope('pl-ocr-scope') +
-      `<div id="pl-ocr-prog" class="hidden text-xs text-slate-600"><div class="flex justify-between"><span id="pl-ocr-msg">Starting…</span><span id="pl-ocr-pct"></span></div><div class="h-1.5 bg-slate-200 rounded-full mt-1 overflow-hidden"><div id="pl-ocr-bar" class="h-full bg-emerald-600" style="width:0%"></div></div></div>` +
-      ui.btn('pl-ocr-run', 'Recognize text', 'emerald', 'scan-text') +
-      ui.btn2('pl-ocr-pdf', 'Create searchable PDF copy', 'file-search') +
-      `<div id="pl-ocr-out" class="hidden"></div>`;
-    wireScope('pl-ocr-scope');
-    const prog = (msg, pct) => { $('pl-ocr-prog').classList.remove('hidden'); $('pl-ocr-msg').textContent = msg; $('pl-ocr-pct').textContent = pct != null ? Math.round(pct) + '%' : ''; $('pl-ocr-bar').style.width = (pct || 0) + '%'; };
-    async function run(makePdf, btn) {
-      const lang = $('pl-ocr-lang').value; LS.set('ocrLang', lang);
-      const pages = readScope('pl-ocr-scope', doc.pages.length);
-      if (!pages) { showToast('Enter valid page numbers', 'error'); return; }
-      const done = busy(btn, 'Recognizing…');
-      try {
-        prog('Loading OCR engine…', 0);
-        const worker = await getOcrWorker(lang, m => { if (m.status && m.status.includes('loading')) prog(m.status, (m.progress || 0) * 100); });
-        const pdfParts = []; let words = 0;
-        for (let k = 0; k < pages.length; k++) {
-          const i = pages[k];
-          prog(`Page ${i + 1} (${k + 1} of ${pages.length})`, (k / pages.length) * 100);
-          const canvas = await renderPageToOffscreenCanvas(doc, doc.pages[i], i, 2.2);
-          const { data } = await worker.recognize(canvas, makePdf ? { pdfTitle: doc.name } : {}, makePdf ? { text: true, pdf: true } : { text: true });
-          const text = (data.text || '').trim();
-          words += text ? text.split(/\s+/).length : 0;
-          const prev = doc.pages[i].plainText || '';
-          if (text && text.length > prev.trim().length) { doc.pages[i].plainText = text; doc.pages[i].textExtracted = true; doc.pages[i].ocr = true; }
-          if (makePdf && data.pdf) pdfParts.push(new Uint8Array(data.pdf));
-        }
-        doc.indexingComplete = doc.pages.every(p => p.textExtracted);
-        schedulePersist();
-        prog('Done', 100);
-        if (makePdf && pdfParts.length) {
-          const out = await PDFLib.PDFDocument.create();
-          for (const part of pdfParts) { const src = await PDFLib.PDFDocument.load(part); const cp = await out.copyPages(src, src.getPageIndices()); cp.forEach(p => out.addPage(p)); }
-          out.setTitle(baseName(doc)); out.setProducer('SD-PDF OCR');
-          await openBytes(await out.save(), baseName(doc) + '_searchable.pdf');
-          showToast('Searchable PDF created', 'success');
-        } else {
-          const out = $('pl-ocr-out'); out.classList.remove('hidden');
-          out.innerHTML = ui.note(`Found about <strong>${words}</strong> words on ${pages.length} page(s). Search, Read Aloud, Liquid Mode and Assistant can now use this text.`, 'emerald') + ui.btn2('pl-ocr-copy', 'Copy recognized text', 'copy');
-          $('pl-ocr-copy').onclick = () => { navigator.clipboard.writeText(pages.map(i => `--- Page ${i + 1} ---\n${doc.pages[i].plainText || ''}`).join('\n\n')).then(() => showToast('Copied', 'success')); };
-          icons();
-        }
-      } catch (e) { showToast('OCR failed: ' + e.message, 'error'); } finally { done(); }
-    }
-    $('pl-ocr-run').onclick = (e) => run(false, e.currentTarget);
-    $('pl-ocr-pdf').onclick = (e) => run(true, e.currentTarget);
-  };
+  PANELS.ocr = (body, doc) => window.sdpdfOcrPanel(body, doc);
 
   // =====================================================================
   // LIQUID MODE — reflowed reading view

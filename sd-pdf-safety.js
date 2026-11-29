@@ -46,7 +46,7 @@
         if (p.imageDataUrl) images.set(p.id, p.imageDataUrl);
         const q = { ...p };
         if (q.imageDataUrl) q.imageDataUrl = '#img';
-        delete q.plainText; delete q.textExtracted; delete q.ocr;   // background text reading is not a user change
+        delete q.plainText; delete q.textExtracted; delete q.ocr; delete q.ocrLayer;   // background text reading is not a user change
         return q;
       })
     });
@@ -76,7 +76,7 @@
     const cur = new Map(doc.pages.map(p => [p.id, p]));
     doc.pages = data.pages.map(p => {
       const c = cur.get(p.id) || {};
-      const q = { ...p, plainText: c.plainText || '', textExtracted: !!c.textExtracted, ocr: c.ocr };
+      const q = { ...p, plainText: c.plainText || '', textExtracted: !!c.textExtracted, ocr: c.ocr, ocrLayer: c.ocrLayer };
       if (q.imageDataUrl === '#img') q.imageDataUrl = images.get(p.id);
       return q;
     });
