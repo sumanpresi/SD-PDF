@@ -319,13 +319,62 @@
     if (state.activePanel) { state.activePanel = null; renderReaderHeader(); renderToolPanel(); return true; }
     if (state.leftDrawer) { state.leftDrawer = null; renderLeftDrawer(); return true; }
     if (state.cursorTool && state.cursorTool !== 'select') { state.cursorTool = 'select'; renderReaderHeader(); renderQuickTools(); renderPages(); return true; }
-    if (state.view !== 'home') { state.view = 'home'; renderAll(); return true; }
     return false;
   }
-  function armBack() { try { history.pushState({ sdpdf: 'guard' }, ''); } catch (e) {} }
+  // Back / edge-swipe handling.
+  // Chrome on Android skips history entries that a page adds without a user tap ("history
+  // manipulation intervention"), so a guard pushed at start-up or straight after a Back let the
+  // next swipe close the app. Guards are now added only right after a real tap or key press, and
+  // a few are kept in reserve so several swipes in a row still stay inside SD-PDF.
+  const GUARDS = 3;
+  const depth = () => { const st = history.state; return st && st.sdpdf === 'guard' ? (st.d || 1) : 0; };
+  function fillGuards() {
+    try { for (let d = depth(); d < GUARDS; d++) history.pushState({ sdpdf: 'guard', d: d + 1 }, ''); } catch (e) {}
+  }
+  ['pointerup', 'keydown', 'click', 'touchend'].forEach(t => window.addEventListener(t, (e) => { if (e.isTrusted) fillGuards(); }, true));
+
+  // Screens visited inside the app (document tabs and Home), so Back returns to the previous one.
+  const visited = []; let navRestoring = false, lastLoc = null;
+  const locKey = (l) => l.view + ':' + (l.view === 'reader' ? l.docId : '');
+  function noteLocation() {
+    if (navRestoring) return;
+    let cur; try { cur = { view: state.view, docId: state.activeDocId, page: state.currentPage }; } catch (e) { return; }
+    if (lastLoc && locKey(lastLoc) !== locKey(cur)) { visited.push(lastLoc); if (visited.length > 40) visited.shift(); }
+    lastLoc = cur;
+  }
+  try { const prevRA = renderAll; renderAll = function () { const r = prevRA.apply(this, arguments); noteLocation(); return r; }; } catch (e) {}
+  function goPrevious() {
+    while (visited.length) {
+      const l = visited.pop();
+      if (lastLoc && locKey(l) === locKey(lastLoc)) continue;
+      if (l.view === 'reader' && !(state.docs.some(d => d.id === l.docId) && state.openTabIds.includes(l.docId))) continue;
+      navRestoring = true;
+      try {
+        state.view = l.view;
+        if (l.view === 'reader') { state.activeDocId = l.docId; state.currentPage = l.page || 0; }
+        renderAll();
+        if (l.view === 'reader' && l.page) setTimeout(() => { try { jumpToPage(l.page); } catch (e) {} }, 150);
+      } finally { navRestoring = false; }
+      lastLoc = { view: state.view, docId: state.activeDocId, page: state.currentPage };
+      if (state.view === 'home') visited.length = 0;   // Back from Home then offers to close the app
+      return true;
+    }
+    if (state.view !== 'home') {
+      navRestoring = true; try { state.view = 'home'; renderAll(); } finally { navRestoring = false; }
+      lastLoc = { view: 'home', docId: state.activeDocId, page: 0 }; visited.length = 0;
+      return true;
+    }
+    return false;
+  }
+
+  let ignorePop = false;
   window.addEventListener('popstate', () => {
-    if (closeSomething()) armBack();
-    else history.back();                       // nothing open: leave the app as normal
+    if (ignorePop) { ignorePop = false; return; }
+    if (closeSomething() || goPrevious()) { if (!depth()) fillGuards(); return; }
+    // On Home with nothing open: warn once, then let the next swipe close the app normally
+    showToast('Swipe back again to close SD-PDF');
+    const d = depth();
+    if (d > 0) { ignorePop = true; try { history.go(-d); } catch (e) { ignorePop = false; } }
   });
 
   // ===========================================================================
@@ -374,8 +423,7 @@
     try { H(getActiveDoc()); } catch (e) {}
     updateUndoButtons();
     const b = saveBadge(); if (b) { b.textContent = state.ephemeralMode ? '⚠ Not saved (RAM only)' : '✓ Saved'; b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap ' + (state.ephemeralMode ? 'bg-amber-100 text-amber-800' : 'text-emerald-700'); }
-    try { history.replaceState({ sdpdf: 'base' }, ''); } catch (e) {}
-    armBack();
+    try { history.replaceState({ sdpdf: 'base' }, ''); } catch (e) {}   // guards are added on the first tap
     askPersistentStorage();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else setTimeout(init, 0);
