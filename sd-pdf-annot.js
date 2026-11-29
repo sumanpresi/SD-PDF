@@ -316,10 +316,59 @@
     if (!erasing) return;
     const n = erasing.n; erasing = null;
     if (ev.pointerType !== 'mouse') eraserCursor(0, 0, false);
-    if (n) { schedulePersist(); renderPages(); }
+    if (n) { schedulePersist(); if (state.leftDrawer === 'thumbnails') renderLeftDrawer(); }
   }, true);
-  let hideTimer = null;
-  function liveHide() { clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (erasing) { const { layer, page } = erasing; renderPages(); const nl = layers()[pageIndexOf(layer)] || null; if (nl) erasing.layer = nl; erasing.page = page; } }, 60); }
+  // Redraw just this page's drawings / highlights / marks in place (no page re-render, no flicker)
+  let rafPending = false;
+  function liveHide(layer, page) {
+    if (rafPending) return; rafPending = true;
+    requestAnimationFrame(() => { rafPending = false; redrawMarks(layer, page); });
+  }
+  function redrawMarks(layer, page) {
+    const ann = page.annotations || [];
+    // drawings
+    layer.querySelectorAll('svg:not(.live-stroke)').forEach(e => e.remove());
+    const strokes = ann.filter(a => a.type === 'stroke');
+    if (strokes.length) {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('class', 'absolute inset-0 w-full h-full pointer-events-none');
+      strokes.forEach(st => {
+        const pl = document.createElementNS(NS, 'polyline');
+        pl.setAttribute('fill', 'none'); pl.setAttribute('stroke', st.color || '#E1251B');
+        pl.setAttribute('stroke-linecap', 'round'); pl.setAttribute('stroke-linejoin', 'round');
+        pl.setAttribute('points', st.points.map(p => p.x + ',' + p.y).join(' '));
+        svg.appendChild(pl);
+      });
+      layer.prepend(svg);
+    }
+    // highlights and unapplied redaction marks
+    layer.querySelectorAll('.pl-mark, div.absolute.rounded-xs.pointer-events-none, .redact-preview').forEach(e => { if (!e.classList.contains('pl-hl-prev')) e.remove(); });
+    ann.forEach(a => {
+      if (a.type === 'highlight') {
+        const d = document.createElement('div');
+        d.className = 'pl-mark absolute rounded-xs pointer-events-none';
+        d.style.cssText = `left:${a.x}%;top:${a.y}%;width:${a.w}%;height:${a.h}%;background:${a.color || 'rgba(253, 224, 71, 0.45)'}`;
+        layer.appendChild(d);
+      } else if (a.type === 'redact' && !a.applied) {
+        const d = document.createElement('div');
+        d.className = 'pl-mark absolute redact-preview flex items-center justify-center';
+        d.style.cssText = `left:${a.x}%;top:${a.y}%;width:${a.w}%;height:${a.h}%`;
+        d.innerHTML = '<span class="text-[9px] font-bold uppercase text-rose-700 bg-white/80 px-1 rounded">Redact</span>';
+        layer.appendChild(d);
+      }
+    });
+    // notes / signatures that were erased
+    layer.querySelectorAll('.placed-item').forEach(el => {
+      const keep = ann.some(a => (a.type === 'text' || a.type === 'sign') && Math.abs(parseFloat(el.style.left) - a.x) < 0.01 && Math.abs(parseFloat(el.style.top) - a.y) < 0.01);
+      if (!keep) el.remove();
+    });
+    // added text (Edit Text) that was erased
+    const host = layer.parentElement;
+    if (host) host.querySelectorAll('.pl-te-text').forEach(el => { if (!(page.textEdits || []).some(e => e.id === el.dataset.edit)) el.remove(); });
+    styleLayer(layer);
+  }
 
   // ---------------------------------------------------------------------------
   // Quick tool buttons: add a real Eraser, make Redact's icon clear

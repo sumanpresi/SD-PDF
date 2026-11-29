@@ -54,10 +54,41 @@
     const cap = (isTouch ? 3000 : 4096) / Math.max(vp1.width, vp1.height); // memory limit per page
     return Math.max(1, Math.min(s, cap));
   }
+  // Last rendered image of each page: shown instantly when the pages are rebuilt, so nothing flickers
+  const snapCache = new Map();
+  const snapKey = (pageObj) => pageObj.sourcePdfDocId + ':' + pageObj.sourcePageNumber;
+  function showSnapshot(pageObj, slotEl) {
+    const src = snapCache.get(snapKey(pageObj));
+    if (!src || slotEl.querySelector('canvas')) return false;
+    const c = document.createElement('canvas');
+    c.width = src.width; c.height = src.height; c.className = src.className;
+    c.getContext('2d').drawImage(src, 0, 0);
+    slotEl.replaceChildren(c);
+    return true;
+  }
+  function remember(pageObj, slotEl) {
+    const cv = slotEl.querySelector('canvas');
+    if (!cv) return;
+    snapCache.delete(snapKey(pageObj)); snapCache.set(snapKey(pageObj), cv);
+    while (snapCache.size > 40) snapCache.delete(snapCache.keys().next().value);
+  }
   renderPdfJsPageIntoSlot = async function (doc, pageObj, slotEl, scale) {
+    if (pageObj && pageObj.sourcePdfDocId && slotEl && !slotEl.dataset.renderedScale) showSnapshot(pageObj, slotEl);   // instantly, before any waiting
     let s = scale;
     try { if (pageObj && pageObj.sourcePdfDocId && pdfJsRegistry[pageObj.sourcePdfDocId]) s = await desiredScale(pageObj, slotEl); } catch (e) {}
-    return origRenderSlot(doc, pageObj, slotEl, s);
+    if (!pageObj || !pageObj.sourcePdfDocId || !slotEl || slotEl.dataset.renderedScale === String(s)) return origRenderSlot(doc, pageObj, slotEl, s);
+    showSnapshot(pageObj, slotEl);
+    // Render off-screen, then swap in: the page never goes blank
+    const tmp = document.createElement('div');
+    tmp.className = slotEl.className;
+    tmp.style.width = (slotEl.clientWidth || pageWidth()) + 'px';
+    const r = await origRenderSlot(doc, pageObj, tmp, s);
+    if (slotEl.isConnected && tmp.childNodes.length) {
+      slotEl.replaceChildren(...Array.from(tmp.childNodes));
+      if (tmp.dataset.renderedScale) slotEl.dataset.renderedScale = tmp.dataset.renderedScale;
+      remember(pageObj, slotEl);
+    }
+    return r;
   };
 
   let sharpenTimer = null, sharpening = false;
@@ -85,6 +116,7 @@
         if (tmp.querySelector('canvas') && slot.isConnected) {
           slot.replaceChildren(...Array.from(tmp.childNodes));
           slot.dataset.renderedScale = String(s);
+          remember(page, slot);
         }
       }
     } catch (e) { console.warn('sharpen', e); } finally { sharpening = false; }
