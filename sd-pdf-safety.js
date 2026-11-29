@@ -305,6 +305,7 @@
   function closeSomething() {
     const modal = $('app-modal-backdrop');
     if (modal && !modal.classList.contains('hidden')) { closeModal(); return true; }
+    if (window.sdpdfOrganizerOpen && window.sdpdfOrganizerOpen()) { window.sdpdfCloseOrganizer(); return true; }
     const lq = $('pl-liquid'); if (lq) { const c = $('pl-lq-close'); if (c) c.click(); else lq.remove(); return true; }
     const te = document.querySelector('.pl-te-text.active'); if (te) { te.blur(); renderPages(); return true; }
     if (state.activePanel) { state.activePanel = null; renderReaderHeader(); renderToolPanel(); return true; }
