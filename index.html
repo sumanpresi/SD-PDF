@@ -953,7 +953,7 @@
         if (!saved) return;
         if (saved.theme && ['light', 'sepia', 'dark'].includes(saved.theme)) state.theme = saved.theme;
         if (Array.isArray(saved.docs) && saved.docs.length > 0) state.docs = saved.docs;
-        if (Array.isArray(saved.openTabIds) && saved.openTabIds.length > 0) state.openTabIds = saved.openTabIds;
+        if (Array.isArray(saved.openTabIds)) state.openTabIds = saved.openTabIds.filter(id => state.docs.some(d => d.id === id));
         if (saved.activeDocId) state.activeDocId = saved.activeDocId;
         if (Array.isArray(saved.savedSignatures) && saved.savedSignatures.length > 0) state.savedSignatures = saved.savedSignatures;
         if (saved.selectedSignatureId) state.selectedSignatureId = saved.selectedSignatureId;
@@ -1346,7 +1346,7 @@
         tab.innerHTML = `
           ${doc.locked ? '<i data-lucide="eye-off" class="w-3 h-3 shrink-0 text-indigo-600"></i>' : '<i data-lucide="file-text" class="w-3 h-3 shrink-0"></i>'}
           <span class="truncate">${escapeHtml(doc.name)}</span>
-          ${state.openTabIds.length > 1 ? '<button data-close-tab="' + id + '" class="ml-0.5 p-0.5 rounded hover:bg-black/10"><i data-lucide="x" class="w-3 h-3"></i></button>' : ''}
+          <button data-close-tab="${id}" title="Close" class="ml-0.5 p-0.5 rounded hover:bg-black/10"><i data-lucide="x" class="w-3 h-3"></i></button>
         `;
         tab.addEventListener('click', (e) => { if (e.target.closest('[data-close-tab]')) { e.stopPropagation(); closeTab(id); return; } openDocument(id); });
         bar.appendChild(tab);
@@ -1356,6 +1356,7 @@
     function closeTab(id) {
       state.openTabIds = state.openTabIds.filter(t => t !== id);
       if (state.activeDocId === id && state.openTabIds.length > 0) { state.activeDocId = state.openTabIds[0]; state.currentPage = 0; }
+      if (state.openTabIds.length === 0) { state.view = 'home'; state.activePanel = null; }   // last PDF closed: back to Home
       schedulePersist(); renderAll();
     }
 
@@ -3016,7 +3017,7 @@
     document.querySelectorAll('.bottom-nav-btn').forEach(btn => btn.addEventListener('click', () => {
       const nav = btn.dataset.nav;
       if (nav === 'home') { state.view = 'home'; state.activePanel = null; }
-      else if (nav === 'reader') { state.view = 'reader'; state.activePanel = null; }
+      else if (nav === 'reader') { if (!state.openTabIds.length && state.docs.length) state.openTabIds.push(getActiveDoc().id); state.view = 'reader'; state.activePanel = null; }
       else if (nav === 'tools') { state.view = 'reader'; state.activePanel = state.activePanel === 'all-tools' ? null : 'all-tools'; }
       else if (nav === 'pages') { state.view = 'reader'; state.activePanel = state.activePanel === 'organize' ? null : 'organize'; }
       else if (nav === 'comments') {
