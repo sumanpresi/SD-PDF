@@ -28,7 +28,8 @@ public class PickPdfActivity extends Activity {
         } catch (Exception e) {
             try {
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE), PICK);
+                        .setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE)
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK);
             } catch (Exception e2) {
                 finish();
             }
