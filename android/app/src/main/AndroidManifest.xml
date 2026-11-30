@@ -53,9 +53,6 @@
             <meta-data
                 android:name="android.support.customtabs.trusted.METADATA_SHARE_TARGET"
                 android:resource="@string/share_target" />
-            <meta-data
-                android:name="android.support.customtabs.trusted.FILE_HANDLING_ACTION_URL"
-                android:value="https://sd-pdf.vercel.app/" />
         </activity>
 
         <!-- Keeps the old screen name, so home-screen icons made by earlier versions still work. -->
@@ -85,9 +82,6 @@
             <meta-data
                 android:name="android.support.customtabs.trusted.METADATA_SHARE_TARGET"
                 android:resource="@string/share_target" />
-            <meta-data
-                android:name="android.support.customtabs.trusted.FILE_HANDLING_ACTION_URL"
-                android:value="https://sd-pdf.vercel.app/" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

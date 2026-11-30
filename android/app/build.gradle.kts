@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.sumanpresi.sdpdf"
-    compileSdk = 36
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.sumanpresi.sdpdf"
@@ -32,8 +32,7 @@ android {
     buildTypes {
         // Signed with the permanent key above. No signing secrets are stored in this public repo.
         debug {
-            // The published APK is this build. Not debuggable: release-like behaviour, and the
-            // browser library's debug-only crash checks stay off.
+            // The published APK is this build; not debuggable, like a store release.
             isDebuggable = false
             isMinifyEnabled = false
             signingConfigs.findByName("sdpdf")?.let { signingConfig = it }
@@ -52,6 +51,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.7.4")
+    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
     implementation("androidx.core:core:1.13.1")
 }
