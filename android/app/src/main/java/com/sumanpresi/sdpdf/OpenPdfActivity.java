@@ -245,49 +245,22 @@ public class OpenPdfActivity extends Activity {
     }
 
     private void openApp(ArrayList<Uri> files) {
-        Intent out = new Intent(this, SdPdfLauncherActivity.class);
+        Intent out;
         if (files != null && !files.isEmpty()) {
-            // Passed to the web app's share target (/share-target), as in 1.0.15.
-            if (files.size() == 1) {
-                out.setAction(Intent.ACTION_SEND);
-                out.putExtra(Intent.EXTRA_STREAM, files.get(0));
-            } else {
-                out.setAction(Intent.ACTION_SEND_MULTIPLE);
-                out.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
-            }
-            out.setType(shareType(files));
+            // Hand the copies to Chrome as files to open (see OpenFileTwaActivity).
+            out = new Intent(this, OpenFileTwaActivity.class);
+            out.putParcelableArrayListExtra(OpenFileTwaActivity.EXTRA_FILES, files);
             ClipData clip = ClipData.newRawUri("file", files.get(0));
             for (int i = 1; i < files.size(); i++) clip.addItem(new ClipData.Item(files.get(i)));
             out.setClipData(clip);
             out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            // Let Chrome read the copies too, whichever Chrome opens the app.
-            for (String pkg : new String[]{"com.android.chrome", "com.chrome.beta"}) {
-                for (Uri u : files) {
-                    try { grantUriPermission(pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (RuntimeException ignored) { }
-                }
-            }
+        } else {
+            out = new Intent(this, SdPdfLauncherActivity.class);
         }
-        // Own task straight away (as the launcher icon does), instead of opening inside WhatsApp.
+        // SD-PDF's own task straight away (as the launcher icon does), instead of inside WhatsApp.
         out.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(out);
         finish();
-    }
-
-    /** One type for the whole share: the common type, or a wildcard when they differ. */
-    private static String shareType(ArrayList<Uri> files) {
-        String t = null;
-        for (Uri u : files) {
-            String k = typeForName(u);
-            if (t == null) t = k;
-            else if (!t.equals(k)) t = (t.startsWith("image/") && k.startsWith("image/")) ? "image/*" : "*/*";
-        }
-        return t == null ? "*/*" : t;
-    }
-
-    private static String typeForName(Uri u) {
-        String n = String.valueOf(u.getLastPathSegment()).toLowerCase();
-        for (Kind k : Kind.values()) if (n.endsWith(k.ext)) return k.mime;
-        return "application/octet-stream";
     }
 
     /** Files attached to a Share (EXTRA_STREAM: one Uri for SEND, a list for SEND_MULTIPLE). */
