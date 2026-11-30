@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.util.Log;
 
 import androidx.core.content.FileProvider;
 
@@ -31,6 +32,12 @@ import java.util.ArrayList;
  * any more, so SD-PDF opened without it.
  */
 public class OpenPdfActivity extends Activity {
+
+    private static final String TAG = "SdPdfOpen";
+
+    private String getCallingPackageSafe() {
+        try { Uri r = getReferrer(); return r == null ? "?" : r.getHost(); } catch (RuntimeException e) { return "?"; }
+    }
 
     /** Largest single file and largest batch SD-PDF copies in (phones struggle well before this). */
     private static final long MAX_FILE = 300L * 1024 * 1024;
@@ -57,6 +64,9 @@ public class OpenPdfActivity extends Activity {
                 if (u != null && !sources.contains(u)) sources.add(u);
             }
         }
+        // Diagnostics (adb logcat -s SdPdfOpen): what arrived, without file contents or full paths.
+        Log.i(TAG, "intent action=" + (in == null ? null : in.getAction()) + " type=" + (in == null ? null : in.getType())
+                + " uris=" + sources.size() + " from=" + getCallingPackageSafe());
         if (sources.isEmpty()) { openApp(null); return; }
 
         new Thread(() -> {
@@ -92,9 +102,12 @@ public class OpenPdfActivity extends Activity {
                     if (!out.renameTo(done)) throw new ImportProblem("could not be saved");
                     out = null;
                     copies.add(FileProvider.getUriForFile(this, getPackageName() + ".files", done));
+                    Log.i(TAG, "copied " + kind + " " + done.length() + " B");
                 } catch (ImportProblem e) {
+                    Log.w(TAG, "refused: " + e.getMessage());
                     failed.add(shown + ": " + e.getMessage());
                 } catch (Exception e) {
+                    Log.w(TAG, "copy failed", e);
                     failed.add(shown + ": " + (dir.getUsableSpace() < KEEP_FREE
                             ? "not enough free space on the phone" : "could not be read"));
                 } finally {

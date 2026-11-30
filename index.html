@@ -3054,8 +3054,34 @@
 
     document.getElementById('btn-share-top').addEventListener('click', () => {
       const doc = getActiveDoc();
-      openModal('Export & Share PDF', `<div class="space-y-4 text-xs"><div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3"><img src="/icons/icon-192.png" alt="PDF" class="w-9 h-9 object-contain" /><div class="min-w-0"><div class="font-bold text-slate-900 truncate">${escapeHtml(doc.name)}</div><div class="text-slate-500">${doc.pages.length}p • ${doc.sizeLabel}</div></div></div><button id="btn-share-download" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold">Download PDF Copy</button></div>`, () => {
+      const baseName = doc.name.replace(/\.pdf$/i, '');
+      // Share opens Android's own share sheet (WhatsApp, Gmail, Drive, Nearby Share…) through the
+      // Web Share API. The PDF is built as soon as this dialog opens, because Chrome only allows
+      // the share sheet within a few seconds of the tap; building it after the tap could miss that.
+      const canShareFiles = (() => { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], 'x.pdf', { type: 'application/pdf' })] })); } catch (e) { return false; } })();
+      let built = null, buildError = null;
+      openModal('Export & Share PDF', `<div class="space-y-3 text-xs"><div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3"><img src="/icons/icon-192.png" alt="PDF" class="w-9 h-9 object-contain" /><div class="min-w-0"><div class="font-bold text-slate-900 truncate">${escapeHtml(doc.name)}</div><div class="text-slate-500">${doc.pages.length}p • ${doc.sizeLabel}</div></div></div>${canShareFiles ? '<button id="btn-share-send" disabled class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold">Preparing to share…</button>' : ''}<button id="btn-share-download" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold">Download PDF Copy</button>${canShareFiles ? '' : '<div class="text-slate-500 text-center">Sharing straight to other apps is not available in this browser. Download the copy, then share it from your Files app.</div>'}</div>`, () => {
         document.getElementById('btn-share-download').addEventListener('click', () => { closeModal(); runExportWorkflow(doc, 'pdf'); });
+        const sendBtn = document.getElementById('btn-share-send');
+        if (!sendBtn) return;
+        buildRealPdfBytes(doc).then((bytes) => {
+          built = new File([bytes], `${baseName}.pdf`, { type: 'application/pdf' });
+          if (document.body.contains(sendBtn)) { sendBtn.disabled = false; sendBtn.textContent = 'Share PDF (WhatsApp, Gmail…)'; }
+        }).catch((err) => {
+          buildError = err; console.warn('[SD-PDF share] build failed', err);
+          if (document.body.contains(sendBtn)) sendBtn.textContent = 'Could not prepare the PDF';
+        });
+        sendBtn.addEventListener('click', async () => {
+          if (!built) return;
+          try {
+            await navigator.share({ files: [built], title: built.name });
+            closeModal();
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;   // the person closed the share sheet
+            console.warn('[SD-PDF share] share failed', err);
+            showToast(`Share did not open (${(err && err.name) || 'error'}). Use Download PDF Copy instead.`, 'error');
+          }
+        });
       });
     });
 

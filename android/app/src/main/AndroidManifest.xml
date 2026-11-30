@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keeps the app awake for the seconds it takes to send an opened file to the page. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:allowBackup="true"
@@ -96,7 +99,16 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Opens SD-PDF in Chrome with the copied files attached (only started by OpenPdfActivity). -->
+        <!-- Chrome's message channel between the app and the page (used to send opened files). -->
+        <service
+            android:name="androidx.browser.customtabs.PostMessageService"
+            android:exported="true" />
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Opens SD-PDF and sends the copied files to the page (only started by OpenPdfActivity). -->
         <activity
             android:name=".OpenFileTwaActivity"
             android:exported="false"

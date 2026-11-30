@@ -1175,6 +1175,54 @@
       handleIncomingFiles(files);
     });
   }
+  /* Files opened from WhatsApp, Gmail, My Files… in the Android app. The app reads the file itself
+     (Chrome on Android cannot be relied on to pass another app's file to a web page) and sends it
+     here over Chrome's message channel for Trusted Web Activities, in base64 pieces:
+       app → {t:'hello'} (carries the channel port)   page → {t:'ready'} once saved work is loaded
+       app → {t:'file', i, name, mime, size, n}, then {t:'chunk', i, k, d} × n, …, then {t:'done', count}
+       page → {t:'ok', count} or {t:'error', why}   See OpenFileTwaActivity.java. */
+  const nativeFiles = (() => {
+    let port = null, incoming = {};
+    const say = (o) => { try { if (port) port.postMessage(JSON.stringify(o)); } catch (e) {} };
+    const bytes = (b64) => { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+    function receive(data) {
+      let m; try { m = typeof data === 'string' ? JSON.parse(data) : data; } catch (e) { return; }
+      if (!m || typeof m.t !== 'string') return;
+      if (m.t === 'hello') {
+        console.info('[SD-PDF open] app connected');
+        whenAppReady().then(() => { if (typeof showToast === 'function') showToast('Opening the file…'); say({ t: 'ready' }); });
+      } else if (m.t === 'file') {
+        incoming[m.i] = { name: String(m.name || 'document.pdf'), mime: String(m.mime || ''), size: +m.size || 0, n: +m.n || 0, parts: [] };
+      } else if (m.t === 'chunk') {
+        const f = incoming[m.i]; if (f) f.parts[m.k] = bytes(m.d);
+      } else if (m.t === 'done') {
+        const files = [], bad = [];
+        Object.keys(incoming).sort((a, b) => a - b).forEach(i => {
+          const f = incoming[i];
+          const got = f.parts.filter(Boolean).length;
+          const file = new File(f.parts.filter(Boolean), f.name, { type: f.mime });
+          if (got !== f.n || (f.size && file.size !== f.size)) bad.push(f.name + ' (' + file.size + ' of ' + f.size + ' bytes)');
+          else files.push(file);
+        });
+        incoming = {};
+        console.info('[SD-PDF open] received', files.map(f => f.name + ' ' + f.size + ' B'), bad);
+        say(bad.length ? { t: 'error', why: bad.join(', ') } : { t: 'ok', count: files.length });
+        if (bad.length && typeof showToast === 'function') showToast('Part of the file did not arrive: ' + bad.join(', ') + '. Please open it again.');
+        if (files.length) handleIncomingFiles(files);
+      }
+    }
+    window.addEventListener('message', (ev) => {
+      const p = ev.ports && ev.ports[0];
+      if (!p) return;   // only the app's first message carries the channel
+      if (ev.origin && ev.origin !== location.origin && !/^android-app:/.test(ev.origin)) return;
+      port = p; port.onmessage = (e) => receive(e.data); receive(ev.data);
+    });
+    if (/[?&]nativefile=1\b/.test(location.search)) {
+      try { const u = new URL(location.href); u.searchParams.delete('nativefile'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) {}
+    }
+    return { receive };   // exposed for tests
+  })();
+  window.sdpdfNativeFiles = nativeFiles;
   async function checkShareInbox() {
     if (/[?&]shared=retry\b/.test(location.search)) {
       history.replaceState(null, '', location.pathname);
@@ -1193,7 +1241,12 @@
       }
       history.replaceState(null, '', location.pathname);
       if (files.length) handleIncomingFiles(files);
-      else { await whenAppReady(); if (typeof showToast === 'function') showToast('The shared file did not arrive. Please share or open it again.'); }
+      else {
+        const diag = new URLSearchParams(location.search).get('why') || '';
+        console.warn('[SD-PDF share] empty share', diag);
+        await whenAppReady();
+        if (typeof showToast === 'function') showToast('The shared file did not arrive' + (diag ? ' (' + diag + ')' : '') + '. Please open it from WhatsApp with "Open with", or share it again.');
+      }
     } catch (e) { console.warn('share inbox', e); }
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
