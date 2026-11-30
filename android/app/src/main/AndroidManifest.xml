@@ -96,6 +96,13 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Opens SD-PDF in Chrome with the copied files attached (only started by OpenPdfActivity). -->
+        <activity
+            android:name=".OpenFileTwaActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- "Open with SD-PDF" for PDF files (My Files, Gmail, WhatsApp, Drive, Downloads…) -->
         <activity
             android:name=".OpenPdfActivity"

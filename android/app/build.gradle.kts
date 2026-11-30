@@ -53,4 +53,6 @@ android {
 dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
     implementation("androidx.core:core:1.13.1")
+    // Newer than the one androidbrowserhelper 2.5.0 brings: adds FileHandlingData (opening files in Chrome).
+    implementation("androidx.browser:browser:1.9.0")
 }
