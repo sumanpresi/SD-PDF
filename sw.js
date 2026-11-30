@@ -1,5 +1,5 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v32';
+const VERSION = 'sdpdf-v33';
 // Libraries live at fixed, versioned addresses, so they are kept in their own cache that
 // survives app updates (otherwise every update would wipe them and break offline use).
 const LIB = 'sdpdf-lib-1';
@@ -38,17 +38,23 @@ self.addEventListener('fetch', (e) => {
   // Android share sheet → SD-PDF
   if (e.request.method === 'POST' && url.pathname === '/share-target') {
     e.respondWith((async () => {
+      // Diagnostics for the page's message when nothing arrives: how many form fields, how many
+      // were files, and how many of those were empty (a browser that could not read the file).
+      let fields = 0, fileCount = 0, empty = 0, saved = 0;
       try {
         const form = await e.request.formData();
+        const values = [...form.values()]; fields = values.length;
         // Every attached file, whatever field name the browser used (not every browser uses 'file').
-        const files = [...form.values()].filter(v => typeof v === 'object' && v && 'size' in v);
+        const files = values.filter(v => typeof v === 'object' && v && 'size' in v); fileCount = files.length;
         const inbox = await caches.open('sdpdf-share-inbox');
         let n = 0;
         for (const f of files) {
-          if (!f || !f.size) continue;
+          if (!f || !f.size) { empty++; continue; }
           await inbox.put(new Request(`/__shared/${Date.now()}_${n++}`), new Response(f, { headers: { 'Content-Type': f.type || 'application/pdf', 'X-File-Name': encodeURIComponent(f.name || 'shared.pdf') } }));
+          saved++;
         }
-      } catch (err) {}
+      } catch (err) { empty = -1; }
+      if (!saved) return Response.redirect(`/?shared=1&why=${encodeURIComponent(`fields ${fields}, files ${fileCount}, empty ${empty}`)}`, 303);
       return Response.redirect('/?shared=1', 303);
     })());
     return;

@@ -35,10 +35,10 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build the APK (unsigned check)
+      - name: Run unit tests and build the APK (unsigned check)
         run: |
           set -o pipefail
-          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log
+          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee build.log
 
       - name: Explain a failed build
         if: failure()
