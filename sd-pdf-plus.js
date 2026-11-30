@@ -941,7 +941,7 @@
     const out = [];
     doc.pages.forEach((p, i) => {
       const txt = (p.plainText || '').replace(/\s+/g, ' ').trim(); if (!txt) return;
-      (txt.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) || []).forEach(s => { s = s.trim(); if (s.length > 25 && s.length < 600) out.push({ s, page: i }); });
+      txt.split(/(?<=[.!?।]["')\]]*)\s+/).forEach(s => { s = s.trim(); if (s.length > 25 && s.length < 600) out.push({ s, page: i }); });
     });
     return out;
   }
@@ -965,15 +965,29 @@
       return { ...x, sc };
     }).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, n);
   }
-  async function askGemini(doc, prompt) {
+  // A long document does not fit the model: for a question, send only the passages that match it
+  // best (by meaning when Smart search is on, by keywords otherwise), each with its page number.
+  async function relevantText(doc, question, lim) {
+    if (!window.sdpdfSemantic || !question) return null;
+    try {
+      const hits = await window.sdpdfSemantic.search(doc, question, 40);
+      if (!hits.length) return null;
+      const picked = []; let used = 0;
+      for (const h of hits) { const piece = `[Page ${h.page + 1}]\n${h.s}`; if (used + piece.length + 2 > lim) break; picked.push({ h, piece }); used += piece.length + 2; }
+      if (!picked.length) return null;
+      picked.sort((a, b) => a.h.page - b.h.page);
+      return picked.map(x => x.piece).join('\n\n') + '\n\n[Only the parts of this long document that best match the question are included]';
+    } catch (e) { console.warn('relevant passages', e); return null; }
+  }
+  async function askGemini(doc, prompt, question) {
     await ensureAllTextExtracted(doc);
     let text = doc.pages.map((p, i) => `[Page ${i + 1}]\n${p.plainText || ''}`).join('\n\n');
     if (window.sdpdfAI && window.sdpdfAI.ready()) {
       const lim = window.sdpdfAI.contextLimit();
-      if (text.length > lim) text = text.slice(0, lim) + '\n\n[Document truncated to fit the model]';
+      if (text.length > lim) { const rel = await relevantText(doc, question, lim); text = rel || (text.slice(0, lim) + '\n\n[Document truncated to fit the model]'); }
       return window.sdpdfAI.chat(`DOCUMENT "${doc.name}":\n${text}\n\nREQUEST: ${prompt}`, { system: 'You are a document assistant. Answer using only the document provided. Cite pages like (p. 3). Be concise. Use plain text with simple bullets.' });
     }
-    if (text.length > 400000) text = text.slice(0, 400000);
+    if (text.length > 400000) { const rel = await relevantText(doc, question, 400000); text = rel || text.slice(0, 400000); }
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.geminiModel)}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`;
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `You are a document assistant. Answer using only the document below. Cite pages like (p. 3). Be concise.\n\nDOCUMENT "${doc.name}":\n${text}\n\nREQUEST: ${prompt}` }] }] }) });
     const j = await r.json();
@@ -986,8 +1000,27 @@
     body.innerHTML = ui.note(useAI ? `Using <strong>${esc(aiLabel)}</strong> with your own API key. Document text is sent to that provider to answer. <button id="pl-as-set" class="underline font-semibold">Change</button>` : '<strong>On-device assistant:</strong> picks the most important sentences and finds answers in the text. Nothing leaves your phone. For written AI answers, add an API key (Gemini, ChatGPT, Claude and more) in <button id="pl-as-set" class="underline font-semibold">Settings › AI</button>.', useAI ? 'fuchsia' : 'slate') +
       `<div class="grid grid-cols-2 gap-2">${ui.btn('pl-as-sum', 'Summarize', 'fuchsia', 'sparkles')}${ui.btn2('pl-as-terms', 'Key terms', 'tags')}</div>` +
       `<div class="flex gap-2"><input id="pl-as-q" placeholder="Ask about this document…" class="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:border-fuchsia-500" /><button id="pl-as-ask" class="px-3 rounded-xl bg-fuchsia-600 text-white"><i data-lucide="send" class="w-4 h-4"></i></button></div>` +
+      `<div id="pl-as-smart"></div>` +
       `<div id="pl-as-out" class="space-y-2"></div>`;
     const out = $('pl-as-out');
+    const smartBox = $('pl-as-smart');
+    const drawSmart = () => {
+      const S = window.sdpdfSemantic; if (!S || !smartBox) return;
+      const on = S.enabled(), st = S.status();
+      const label = !on ? 'Off' : st === 'ready' ? 'On' : st === 'loading' ? 'Downloading…' : st === 'failed' ? 'Not available' : 'On (starts with your first question)';
+      smartBox.innerHTML = `<div class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 text-xs"><i data-lucide="brain" class="w-4 h-4 text-fuchsia-600 shrink-0"></i><div class="flex-1 min-w-0"><div class="font-semibold text-slate-800">Smart search: ${label}</div><div class="text-[11px] text-slate-500">${on ? 'Finds answers by meaning, on this phone. ' + (useAI ? 'Long documents send only the matching parts to AI.' : '') : 'Find answers by meaning, not just exact words. One-time 23 MB download, then works offline.'}</div></div><button id="pl-as-smart-btn" class="px-2.5 py-1.5 rounded-lg ${on ? 'border border-slate-300 text-slate-700' : 'bg-fuchsia-600 text-white'} font-semibold">${on ? 'Turn off' : 'Turn on'}</button></div>`;
+      try { lucide.createIcons(); } catch (e) {}
+      $('pl-as-smart-btn').onclick = async () => {
+        if (S.enabled()) { S.setEnabled(false); drawSmart(); showToast('Smart search turned off'); return; }
+        S.setEnabled(true); drawSmart();
+        try {
+          await S.load((l, t) => { const b = $('pl-as-smart-btn'); if (b) b.textContent = Math.round(l * 100 / Math.max(1, t)) + '%'; });
+          showToast('Smart search is ready', 'success');
+        } catch (e) { showToast('Smart search could not download: ' + e.message, 'error'); }
+        drawSmart();
+      };
+    };
+    drawSmart();
     if ($('pl-as-set')) $('pl-as-set').onclick = () => { if (window.sdpdfOpenSettings) window.sdpdfOpenSettings('ai'); };
     const cite = (x) => `<button data-jump="${x.page}" class="w-full text-left p-2.5 rounded-xl border border-slate-200 hover:bg-fuchsia-50 text-xs leading-relaxed">${esc(x.s)} <span class="text-fuchsia-700 font-semibold whitespace-nowrap">p.${x.page + 1}</span></button>`;
     const wireJumps = () => out.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => jumpToPage(+b.dataset.jump));
@@ -1021,7 +1054,15 @@
       const q = $('pl-as-q').value.trim(); if (!q) return;
       loading('Searching…');
       try {
-        if (useAI) { aiOut(await askGemini(doc, q)); return; }
+        if (useAI) { aiOut(await askGemini(doc, q, q)); return; }
+        const smart = window.sdpdfSemantic && window.sdpdfSemantic.enabled();
+        if (smart) {
+          const res = await window.sdpdfSemantic.search(doc, q, 5, (d, n) => loading(`Reading the document for smart search… ${Math.round(d * 100 / Math.max(1, n))}%`));
+          if (!res.length) { const s0 = await docSentences(doc); if (!s0.length) return empty(); }
+          const byMeaning = window.sdpdfSemantic.status() === 'ready';
+          out.innerHTML = res.length ? `<div class="text-[10px] font-bold uppercase text-slate-400">${byMeaning ? 'Best matching passages (by meaning)' : 'Best matching passages'}</div>` + res.map(cite).join('') + (byMeaning ? '' : ui.note('Smart search is not available right now, so these match your words only. ' + esc(window.sdpdfSemantic.error() || ''), 'amber')) : ui.note('Nothing in the document matches that question. Try other words.', 'slate');
+          wireJumps(); return;
+        }
         const sents = await docSentences(doc); if (!sents.length) return empty();
         const res = answer(sents, q, 5);
         out.innerHTML = res.length ? `<div class="text-[10px] font-bold uppercase text-slate-400">Best matching passages</div>` + res.map(cite).join('') : ui.note('No passage matches those words. Try different words.', 'slate');
