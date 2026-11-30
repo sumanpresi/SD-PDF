@@ -52,5 +52,7 @@ dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
     // 1.9 adds Trusted Web Activity file handling (FileHandlingData), used to open shared PDFs.
     implementation("androidx.browser:browser:1.9.0")
+    // Lines up the old kotlin-stdlib-jdk7/jdk8 pieces with the newer stdlib (else: duplicate classes).
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
     implementation("androidx.core:core:1.13.1")
 }
