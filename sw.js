@@ -1,5 +1,5 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v30';
+const VERSION = 'sdpdf-v31';
 // Libraries live at fixed, versioned addresses, so they are kept in their own cache that
 // survives app updates (otherwise every update would wipe them and break offline use).
 const LIB = 'sdpdf-lib-1';
@@ -40,7 +40,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       try {
         const form = await e.request.formData();
-        const files = form.getAll('file');
+        // Every attached file, whatever field name the browser used (not every browser uses 'file').
+        const files = [...form.values()].filter(v => typeof v === 'object' && v && 'size' in v);
         const inbox = await caches.open('sdpdf-share-inbox');
         let n = 0;
         for (const f of files) {
