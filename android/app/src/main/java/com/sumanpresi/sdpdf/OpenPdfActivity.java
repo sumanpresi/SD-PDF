@@ -11,7 +11,6 @@ import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
-import com.google.androidbrowserhelper.trusted.LauncherActivity;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -79,7 +78,7 @@ public class OpenPdfActivity extends Activity {
     }
 
     private void openApp(ArrayList<Uri> files) {
-        Intent out = new Intent(this, LauncherActivity.class);
+        Intent out = new Intent(this, SdPdfLauncherActivity.class);
         if (files != null && !files.isEmpty()) {
             if (files.size() == 1) {
                 out.setAction(Intent.ACTION_SEND);
