@@ -32,6 +32,9 @@ android {
     buildTypes {
         // Signed with the permanent key above. No signing secrets are stored in this public repo.
         debug {
+            // The published APK is this build. Not debuggable: release-like behaviour, and the
+            // browser library's debug-only crash checks stay off.
+            isDebuggable = false
             isMinifyEnabled = false
             signingConfigs.findByName("sdpdf")?.let { signingConfig = it }
         }
