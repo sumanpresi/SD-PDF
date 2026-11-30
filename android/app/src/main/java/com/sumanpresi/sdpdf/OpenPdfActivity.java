@@ -11,8 +11,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 
-import androidx.browser.trusted.FileHandlingData;
-import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 import androidx.core.content.FileProvider;
 
 
@@ -249,24 +247,23 @@ public class OpenPdfActivity extends Activity {
     private void openApp(ArrayList<Uri> files) {
         Intent out = new Intent(this, SdPdfLauncherActivity.class);
         if (files != null && !files.isEmpty()) {
-            // Hand the copies to Chrome as files to open (Android "file handling", the same way
-            // Acrobat opens a file it is given). Chrome reads them straight from SD-PDF's own
-            // storage and gives them to the web app (window.launchQueue). This replaces passing
-            // them through the share target, which could arrive empty for some files.
-            out.setAction(Intent.ACTION_VIEW);
-            out.setDataAndType(files.get(0), typeForName(files.get(0)));
-            out.putExtra(TrustedWebActivityIntentBuilder.EXTRA_FILE_HANDLING_DATA,
-                    new FileHandlingData(files).toBundle());
+            // Passed to the web app's share target (/share-target), as in 1.0.15.
+            if (files.size() == 1) {
+                out.setAction(Intent.ACTION_SEND);
+                out.putExtra(Intent.EXTRA_STREAM, files.get(0));
+            } else {
+                out.setAction(Intent.ACTION_SEND_MULTIPLE);
+                out.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
+            }
+            out.setType(shareType(files));
             ClipData clip = ClipData.newRawUri("file", files.get(0));
             for (int i = 1; i < files.size(); i++) clip.addItem(new ClipData.Item(files.get(i)));
             out.setClipData(clip);
-            out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            // Also let Chrome itself read the copies, whichever Chrome opens the app.
+            out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Let Chrome read the copies too, whichever Chrome opens the app.
             for (String pkg : new String[]{"com.android.chrome", "com.chrome.beta"}) {
                 for (Uri u : files) {
-                    try {
-                        grantUriPermission(pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                    } catch (RuntimeException ignored) { }
+                    try { grantUriPermission(pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (RuntimeException ignored) { }
                 }
             }
         }
@@ -274,6 +271,17 @@ public class OpenPdfActivity extends Activity {
         out.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(out);
         finish();
+    }
+
+    /** One type for the whole share: the common type, or a wildcard when they differ. */
+    private static String shareType(ArrayList<Uri> files) {
+        String t = null;
+        for (Uri u : files) {
+            String k = typeForName(u);
+            if (t == null) t = k;
+            else if (!t.equals(k)) t = (t.startsWith("image/") && k.startsWith("image/")) ? "image/*" : "*/*";
+        }
+        return t == null ? "*/*" : t;
     }
 
     private static String typeForName(Uri u) {
