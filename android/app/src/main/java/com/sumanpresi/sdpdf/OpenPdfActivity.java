@@ -1,13 +1,15 @@
 package com.sumanpresi.sdpdf;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
-import android.widget.Toast;
 
 import androidx.browser.trusted.FileHandlingData;
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
@@ -32,6 +34,17 @@ import java.util.ArrayList;
  */
 public class OpenPdfActivity extends Activity {
 
+    /** Largest single file and largest batch SD-PDF copies in (phones struggle well before this). */
+    private static final long MAX_FILE = 300L * 1024 * 1024;
+    private static final long MAX_BATCH = 600L * 1024 * 1024;
+    /** Free space always left on the phone after copying, so the copy itself never fills storage. */
+    private static final long KEEP_FREE = 100L * 1024 * 1024;
+
+    /** Why a file could not be brought in; shown to the person by file name. */
+    private static final class ImportProblem extends Exception {
+        ImportProblem(String why) { super(why); }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -50,33 +63,187 @@ public class OpenPdfActivity extends Activity {
 
         new Thread(() -> {
             ArrayList<Uri> copies = new ArrayList<>();
+            ArrayList<String> failed = new ArrayList<>();
             File dir = new File(getCacheDir(), "shared");
             //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
-            File[] old = dir.listFiles();
-            if (old != null) for (File f : old) if (System.currentTimeMillis() - f.lastModified() > 86_400_000L) //noinspection ResultOfMethodCallIgnored
-                f.delete();
+            cleanOld(dir);
+            long batch = 0;
             for (Uri src : sources) {
+                String shown = shownName(src);
+                File out = null;
                 try {
-                    String name = safeName(displayName(src, typeOf(src, in)));
-                    File out = new File(dir, System.currentTimeMillis() + "_" + name);
-                    try (InputStream is = getContentResolver().openInputStream(src);
-                         OutputStream os = new FileOutputStream(out)) {
-                        if (is == null) continue;
-                        byte[] buf = new byte[64 * 1024];
-                        int n;
-                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                    long size = knownSize(src);
+                    if (size > MAX_FILE) throw new ImportProblem("too large (over 300 MB)");
+                    if (size > 0 && batch + size > MAX_BATCH) throw new ImportProblem("the files together are over 600 MB");
+                    if (size > 0 && dir.getUsableSpace() < size + KEEP_FREE) throw new ImportProblem("not enough free space on the phone");
+                    out = new File(dir, System.currentTimeMillis() + "_" + copies.size() + ".part");
+                    long copied = copy(src, out, dir, MAX_BATCH - batch);
+                    batch += copied;
+                    Kind kind = Kind.sniff(out);
+                    if (kind == null) throw new ImportProblem("not a PDF or a picture SD-PDF can open");
+                    if (kind.convertToJpeg) {
+                        File jpg = new File(dir, System.currentTimeMillis() + "_" + copies.size() + ".jpg.part");
+                        if (!toJpeg(out, jpg)) { jpg.delete(); throw new ImportProblem(kind.label + " pictures can't be opened on this phone"); }
+                        //noinspection ResultOfMethodCallIgnored
+                        out.delete();
+                        out = jpg;
+                        kind = Kind.JPEG;
                     }
-                    copies.add(FileProvider.getUriForFile(this, getPackageName() + ".files", out));
+                    File done = new File(dir, System.currentTimeMillis() + "_" + safeName(withExtension(shown, kind.ext)));
+                    if (!out.renameTo(done)) throw new ImportProblem("could not be saved");
+                    out = null;
+                    copies.add(FileProvider.getUriForFile(this, getPackageName() + ".files", done));
+                } catch (ImportProblem e) {
+                    failed.add(shown + ": " + e.getMessage());
                 } catch (Exception e) {
-                    // skip files that cannot be read
+                    failed.add(shown + ": " + (dir.getUsableSpace() < KEEP_FREE
+                            ? "not enough free space on the phone" : "could not be read"));
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    if (out != null) out.delete();   // never leave a half-copied file behind
                 }
             }
-            runOnUiThread(() -> {
-                if (copies.isEmpty()) Toast.makeText(this, "SD-PDF could not read that file", Toast.LENGTH_LONG).show();
-                openApp(copies);
-            });
+            runOnUiThread(() -> finishImport(copies, failed, sources.size()));
         }).start();
+    }
+
+    /** All copied: open them. Some failed: say which, then open the rest. All failed: say why. */
+    private void finishImport(ArrayList<Uri> copies, ArrayList<String> failed, int total) {
+        if (isFinishing() || isDestroyed()) return;
+        if (failed.isEmpty()) { openApp(copies); return; }
+        StringBuilder msg = new StringBuilder();
+        for (String f : failed) msg.append("\u2022 ").append(f).append('\n');
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setCancelable(false);
+        if (copies.isEmpty()) {
+            b.setTitle(total == 1 ? "SD-PDF could not open this file" : "SD-PDF could not open these files")
+                    .setMessage(msg.toString().trim())
+                    .setPositiveButton("OK", (d, w) -> finish());
+        } else {
+            b.setTitle(failed.size() + " of " + total + " files could not be opened")
+                    .setMessage(msg.toString().trim() + "\n\nOpen the other " + copies.size()
+                            + (copies.size() == 1 ? " file?" : " files?"))
+                    .setPositiveButton("Open " + copies.size(), (d, w) -> openApp(copies))
+                    .setNegativeButton("Cancel", (d, w) -> finish());
+        }
+        b.show();
+    }
+
+    /** Copies src into out, stopping (and failing) past the size limits or when storage runs low. */
+    private long copy(Uri src, File out, File dir, long batchLeft) throws Exception {
+        long total = 0;
+        try (InputStream is = getContentResolver().openInputStream(src);
+             OutputStream os = new FileOutputStream(out)) {
+            if (is == null) throw new ImportProblem("could not be read");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_FILE) throw new ImportProblem("too large (over 300 MB)");
+                if (total > batchLeft) throw new ImportProblem("the files together are over 600 MB");
+                if ((total & 0xFFFFFF) < n && dir.getUsableSpace() < KEEP_FREE)   // check about every 16 MB
+                    throw new ImportProblem("not enough free space on the phone");
+                os.write(buf, 0, n);
+            }
+        }
+        if (total == 0) throw new ImportProblem("the file is empty");
+        return total;
+    }
+
+    /** Removes copies older than a day and any half-written leftovers. */
+    private static void cleanOld(File dir) {
+        File[] old = dir.listFiles();
+        if (old == null) return;
+        long now = System.currentTimeMillis();
+        for (File f : old) {
+            boolean stale = now - f.lastModified() > 86_400_000L;
+            boolean partial = f.getName().endsWith(".part") && now - f.lastModified() > 600_000L;
+            //noinspection ResultOfMethodCallIgnored
+            if (stale || partial) f.delete();
+        }
+    }
+
+    /** HEIC/HEIF photos (Samsung and iPhone cameras) become JPEGs, which the web app can read. */
+    private static boolean toJpeg(File in, File out) {
+        try {
+            Bitmap bmp = BitmapFactory.decodeFile(in.getPath());
+            if (bmp == null) return false;
+            try (OutputStream os = new FileOutputStream(out)) {
+                return bmp.compress(Bitmap.CompressFormat.JPEG, 92, os);
+            } finally {
+                bmp.recycle();
+            }
+        } catch (Throwable t) {   // includes OutOfMemoryError on very large photos
+            return false;
+        }
+    }
+
+    /** What a file really is, read from its first bytes rather than trusting its name or label. */
+    enum Kind {
+        PDF(".pdf", "application/pdf", "PDF", false),
+        JPEG(".jpg", "image/jpeg", "JPEG", false),
+        PNG(".png", "image/png", "PNG", false),
+        GIF(".gif", "image/gif", "GIF", false),
+        WEBP(".webp", "image/webp", "WebP", false),
+        BMP(".bmp", "image/bmp", "BMP", false),
+        AVIF(".avif", "image/avif", "AVIF", false),
+        HEIF(".heic", "image/heic", "HEIC", true);
+
+        final String ext, mime, label;
+        final boolean convertToJpeg;
+        Kind(String ext, String mime, String label, boolean convertToJpeg) {
+            this.ext = ext; this.mime = mime; this.label = label; this.convertToJpeg = convertToJpeg;
+        }
+
+        static Kind sniff(File f) {
+            byte[] h = new byte[1024];
+            int n;
+            try (InputStream is = new java.io.FileInputStream(f)) { n = is.read(h); } catch (Exception e) { return null; }
+            if (n < 4) return null;
+            int b0 = h[0] & 0xFF, b1 = h[1] & 0xFF, b2 = h[2] & 0xFF, b3 = h[3] & 0xFF;
+            if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return JPEG;
+            if (b0 == 0x89 && b1 == 'P' && b2 == 'N' && b3 == 'G') return PNG;
+            if (b0 == 'G' && b1 == 'I' && b2 == 'F' && b3 == '8') return GIF;
+            if (b0 == 'B' && b1 == 'M' && n >= 14) return BMP;
+            if (n >= 12 && b0 == 'R' && b1 == 'I' && b2 == 'F' && b3 == 'F'
+                    && h[8] == 'W' && h[9] == 'E' && h[10] == 'B' && h[11] == 'P') return WEBP;
+            if (n >= 12 && h[4] == 'f' && h[5] == 't' && h[6] == 'y' && h[7] == 'p') {
+                String brand = new String(h, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
+                if (brand.equals("avif") || brand.equals("avis")) return AVIF;
+                if (brand.startsWith("hei") || brand.startsWith("hev") || brand.equals("mif1") || brand.equals("msf1")) return HEIF;
+            }
+            // Some PDFs carry a few junk bytes before the header; readers accept up to 1 KB.
+            for (int i = 0; i + 4 < n; i++) if (h[i] == '%' && h[i + 1] == 'P' && h[i + 2] == 'D' && h[i + 3] == 'F' && h[i + 4] == '-') return PDF;
+            return null;   // TIFF, Word files, videos… are refused with a clear message
+        }
+    }
+
+    private String shownName(Uri uri) {
+        String name = null;
+        if ("content".equals(uri.getScheme())) {
+            try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) name = c.getString(0);
+            } catch (Exception ignored) { }
+        }
+        if (name == null) name = uri.getLastPathSegment();
+        return (name == null || name.isEmpty()) ? "file" : name;
+    }
+
+    private long knownSize(Uri uri) {
+        if (!"content".equals(uri.getScheme())) return -1;
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) { }
+        return -1;
+    }
+
+    /** The copy's extension sets the type the web app receives, so it always matches the content. */
+    private static String withExtension(String name, String ext) {
+        String base = name;
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && name.length() - dot <= 6) base = name.substring(0, dot);
+        return base + ext;
     }
 
     private void openApp(ArrayList<Uri> files) {
@@ -111,14 +278,8 @@ public class OpenPdfActivity extends Activity {
 
     private static String typeForName(Uri u) {
         String n = String.valueOf(u.getLastPathSegment()).toLowerCase();
-        if (n.endsWith(".pdf")) return "application/pdf";
-        if (n.endsWith(".png")) return "image/png";
-        if (n.endsWith(".webp")) return "image/webp";
-        if (n.endsWith(".gif")) return "image/gif";
-        if (n.endsWith(".heic")) return "image/heic";
-        if (n.endsWith(".heif")) return "image/heif";
-        if (n.endsWith(".bmp")) return "image/bmp";
-        return "image/jpeg";
+        for (Kind k : Kind.values()) if (n.endsWith(k.ext)) return k.mime;
+        return "application/octet-stream";
     }
 
     /** Files attached to a Share (EXTRA_STREAM: one Uri for SEND, a list for SEND_MULTIPLE). */
@@ -133,45 +294,6 @@ public class OpenPdfActivity extends Activity {
                 if (many != null) for (Uri u : many) if (u != null && !sources.contains(u)) sources.add(u);
             }
         } catch (RuntimeException ignored) { }
-    }
-
-    private String typeOf(Uri uri, Intent in) {
-        String t = null;
-        try { t = getContentResolver().getType(uri); } catch (Exception ignored) { }
-        if ((t == null || t.isEmpty() || "application/octet-stream".equals(t)) && in != null) t = in.getType();
-        return t == null ? "" : t.toLowerCase();
-    }
-
-    private String displayName(Uri uri, String type) {
-        String name = null;
-        if ("content".equals(uri.getScheme())) {
-            try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst()) name = c.getString(0);
-            } catch (Exception ignored) { }
-        }
-        if (name == null) name = uri.getLastPathSegment();
-        if (name == null || name.isEmpty()) name = type.startsWith("image/") ? "picture" : "document";
-        // The copy's extension sets the type the web app receives, so it must match the content.
-        String ext = extensionFor(type, name);
-        if (!name.toLowerCase().endsWith(ext)) name = name + ext;
-        return name;
-    }
-
-    private static String extensionFor(String type, String name) {
-        String lower = name.toLowerCase();
-        if (type.startsWith("image/")) {
-            for (String e : new String[]{".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".bmp"})
-                if (lower.endsWith(e)) return e;
-            switch (type) {
-                case "image/png": return ".png";
-                case "image/webp": return ".webp";
-                case "image/gif": return ".gif";
-                case "image/heic": return ".heic";
-                case "image/heif": return ".heif";
-                default: return ".jpg";
-            }
-        }
-        return ".pdf";
     }
 
     private static String safeName(String n) {
