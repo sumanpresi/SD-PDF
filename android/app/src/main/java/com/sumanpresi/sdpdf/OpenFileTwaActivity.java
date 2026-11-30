@@ -10,7 +10,8 @@ import android.os.Bundle;
 
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsCallback;
-import androidx.browser.trusted.FileHandlingData;
+import androidx.browser.customtabs.CustomTabsSession;
+import androidx.browser.trusted.TrustedWebActivityIntent;
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 import androidx.core.content.ContextCompat;
 
@@ -49,14 +50,39 @@ public class OpenFileTwaActivity extends Activity {
         }
         try {
             int brand = ContextCompat.getColor(this, R.color.brand);
-            TrustedWebActivityIntentBuilder builder = new TrustedWebActivityIntentBuilder(Uri.parse(START_URL))
+            TrustedWebActivityIntentBuilder builder = new FileOpeningBuilder(Uri.parse(START_URL), files)
                     .setDefaultColorSchemeParams(new CustomTabColorSchemeParams.Builder()
-                            .setToolbarColor(brand).setNavigationBarColor(0xFFFFFFFF).build())
-                    .setFileHandlingData(new FileHandlingData(files));
+                            .setToolbarColor(brand).setNavigationBarColor(0xFFFFFFFF).build());
             launcher = chrome != null ? new TwaLauncher(this, chrome) : new TwaLauncher(this);
             launcher.launch(builder, new CustomTabsCallback(), null, this::finish);
         } catch (RuntimeException e) {
             openPlain();
+        }
+    }
+
+    /**
+     * Adds the files to the launch the same way androidx.browser 1.9's setFileHandlingData() does
+     * (same extra and bundle key). Written out here because that version needs a newer build
+     * setup than the one SD-PDF 1.0.19 opens reliably with.
+     */
+    static final class FileOpeningBuilder extends TrustedWebActivityIntentBuilder {
+        static final String EXTRA_FILE_HANDLING_DATA = "androidx.browser.trusted.extra.FILE_HANDLING_DATA";
+        static final String KEY_URIS = "androidx.browser.trusted.KEY_URIS";
+        private final ArrayList<Uri> files;
+
+        FileOpeningBuilder(Uri url, ArrayList<Uri> files) {
+            super(url);
+            this.files = files;
+        }
+
+        @Override
+        public TrustedWebActivityIntent build(CustomTabsSession session) {
+            TrustedWebActivityIntent twa = super.build(session);
+            Bundle data = new Bundle();
+            data.putParcelableArrayList(KEY_URIS, new ArrayList<>(files));
+            twa.getIntent().putExtra(EXTRA_FILE_HANDLING_DATA, data);
+            twa.getIntent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return twa;
         }
     }
 
