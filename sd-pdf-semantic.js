@@ -4,7 +4,7 @@
  * A question is turned into a vector the same way and compared with every passage. The result is mixed
  * with ordinary keyword matching (BM25), so exact names and numbers still count.
  * Vectors are kept in IndexedDB (not in RAM-only mode), so a document is only read once.
- * Smart search is opt-in because the model is a one-time 23 MB download. Exposes window.sdpdfSemantic. */
+ * Smart search is opt-in because the model is a one-time download of about 45 MB (model plus engine). Exposes window.sdpdfSemantic. */
 (function () {
   'use strict';
   const LSKEY = 'sdpdf.semanticOn';

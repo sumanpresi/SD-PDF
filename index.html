@@ -2365,11 +2365,23 @@
     // =========================================================================
     // ACROFORM EXTRACTION + UPLOAD + UNIVERSAL IMAGE NORMALIZATION FOR SCANNING
     // =========================================================================
+    // Field type by class. pdf-lib.min.js renames its classes when minified, so constructor.name
+    // ('r', 'n'…) cannot be used; instanceof works with the minified build.
+    function pdfLibFieldKind(f) {
+      const L = window.PDFLib || {};
+      if (L.PDFTextField && f instanceof L.PDFTextField) return 'PDFTextField';
+      if (L.PDFCheckBox && f instanceof L.PDFCheckBox) return 'PDFCheckBox';
+      if (L.PDFDropdown && f instanceof L.PDFDropdown) return 'PDFDropdown';
+      if (L.PDFOptionList && f instanceof L.PDFOptionList) return 'PDFOptionList';
+      if (L.PDFRadioGroup && f instanceof L.PDFRadioGroup) return 'PDFRadioGroup';
+      return f && f.constructor ? f.constructor.name : '';
+    }
+
     function extractAcroFormFields(libDoc) {
       const result = [];
       try {
         for (const f of libDoc.getForm().getFields()) {
-          const name = f.getName(), ctor = f.constructor.name;
+          const name = f.getName(), ctor = pdfLibFieldKind(f);
           if (ctor === 'PDFTextField') result.push({ name, kind: 'text', value: f.getText() || '' });
           else if (ctor === 'PDFCheckBox') result.push({ name, kind: 'checkbox', value: f.isChecked() });
           else if (ctor === 'PDFDropdown') result.push({ name, kind: 'dropdown', value: (f.getSelected() || [])[0] || '', options: f.getOptions() || [] });
@@ -2673,7 +2685,7 @@
         for (const f of form.getFields()) {
           const name = f.getName();
           if (formValuesMap[name] === undefined) continue;
-          const val = formValuesMap[name], ctor = f.constructor.name;
+          const val = formValuesMap[name], ctor = pdfLibFieldKind(f);
           if (ctor === 'PDFCheckBox') { if (val) f.check(); else f.uncheck(); }
           else if (ctor === 'PDFDropdown') { try { f.select(String(val)); } catch (e) {} }
           else if (ctor === 'PDFOptionList') { try { f.select(Array.isArray(val) ? val.map(String) : [String(val)]); } catch (e) {} }
@@ -3104,5 +3116,6 @@
   <script src="/sd-pdf-protect.js"></script>
   <script src="/sd-pdf-toolsearch.js"></script>
   <script src="/sd-pdf-semantic.js"></script>
+  <script src="/sd-pdf-formdetect.js"></script>
 </body>
 </html>

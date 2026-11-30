@@ -62,6 +62,7 @@
     return d;
   }
   const baseName = (doc) => doc.name.replace(/\.pdf$/i, '');
+  window.sdpdfOpenBytes = openBytes;
   function parseRanges(text, max) {
     const out = [];
     String(text).split(',').map(s => s.trim()).filter(Boolean).forEach(part => {
@@ -1008,7 +1009,7 @@
       const S = window.sdpdfSemantic; if (!S || !smartBox) return;
       const on = S.enabled(), st = S.status();
       const label = !on ? 'Off' : st === 'ready' ? 'On' : st === 'loading' ? 'Downloading…' : st === 'failed' ? 'Not available' : 'On (starts with your first question)';
-      smartBox.innerHTML = `<div class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 text-xs"><i data-lucide="brain" class="w-4 h-4 text-fuchsia-600 shrink-0"></i><div class="flex-1 min-w-0"><div class="font-semibold text-slate-800">Smart search: ${label}</div><div class="text-[11px] text-slate-500">${on ? 'Finds answers by meaning, on this phone. ' + (useAI ? 'Long documents send only the matching parts to AI.' : '') : 'Find answers by meaning, not just exact words. One-time 23 MB download, then works offline.'}</div></div><button id="pl-as-smart-btn" class="px-2.5 py-1.5 rounded-lg ${on ? 'border border-slate-300 text-slate-700' : 'bg-fuchsia-600 text-white'} font-semibold">${on ? 'Turn off' : 'Turn on'}</button></div>`;
+      smartBox.innerHTML = `<div class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 text-xs"><i data-lucide="brain" class="w-4 h-4 text-fuchsia-600 shrink-0"></i><div class="flex-1 min-w-0"><div class="font-semibold text-slate-800">Smart search: ${label}</div><div class="text-[11px] text-slate-500">${on ? 'Finds answers by meaning, on this phone. ' + (useAI ? 'Long documents send only the matching parts to AI.' : '') : 'Find answers by meaning, not just exact words. One-time download of about 45 MB (best on Wi-Fi), then works offline.'}</div></div><button id="pl-as-smart-btn" class="px-2.5 py-1.5 rounded-lg ${on ? 'border border-slate-300 text-slate-700' : 'bg-fuchsia-600 text-white'} font-semibold">${on ? 'Turn off' : 'Turn on'}</button></div>`;
       try { lucide.createIcons(); } catch (e) {}
       $('pl-as-smart-btn').onclick = async () => {
         if (S.enabled()) { S.setEnabled(false); drawSmart(); showToast('Smart search turned off'); return; }

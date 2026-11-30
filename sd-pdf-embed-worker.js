@@ -1,5 +1,5 @@
 /* SD-PDF embedding worker (module worker). Turns text into meaning vectors with the
-   all-MiniLM-L6-v2 model (quantised, about 23 MB, downloaded once and then cached by the browser),
+   all-MiniLM-L6-v2 model (quantised, about 23 MB plus the 21 MB engine, downloaded once and then cached by the browser),
    using Transformers.js. Runs off the main thread so the app stays responsive.
    In:  { id, op: 'load' } | { id, op: 'embed', texts: string[] }
    Out: { id, type: 'progress', loaded, total } | { id, ok: true, dims, vecs: Float32Array } | { id, ok: false, error } */
