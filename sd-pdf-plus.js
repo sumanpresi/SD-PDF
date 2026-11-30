@@ -122,6 +122,14 @@
     { id: 'settings', name: 'Settings', desc: 'Account, AI keys, display, install', icon: 'settings', color: 'text-gray-700 bg-gray-100' }
   ];
   const PANELS = {};
+  // Lets the add-on files (password, form detection…) add their own tools to the list.
+  window.sdpdfRegisterTool = (tool, panel) => {
+    if (!tool || !tool.id || typeof panel !== 'function') return;
+    const at = TOOLS.findIndex(t => t.id === 'settings');
+    if (!TOOLS.some(t => t.id === tool.id)) TOOLS.splice(at < 0 ? TOOLS.length : at, 0, tool);
+    PANELS[tool.id] = panel;
+  };
+  window.sdpdfTools = () => TOOLS.slice();
 
   // ---------- Override tool panel ----------
   const origRenderToolPanel = renderToolPanel;
