@@ -2134,6 +2134,7 @@
       } else if (state.activePanel === 'protect') {
         titleEl.textContent = 'Privacy & Local Storage';
         body.innerHTML = `
+          <button id="btn-goto-password" class="w-full p-3 rounded-xl bg-violet-50 border border-violet-200 text-left text-xs text-violet-900 flex items-center gap-2"><i data-lucide="lock" class="w-4 h-4 shrink-0"></i><span><strong>Need a real PDF password?</strong> Use Password Protect (AES-256) so the file itself needs a password to open.</span></button>
           <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 space-y-2">
             <div class="font-bold">Don't Store Locally (Shared-Device Mode)</div>
             <p class="leading-relaxed">IndexedDB stores PDFs &amp; signatures unencrypted at rest. Enable <strong>RAM-Only Mode</strong> to wipe local storage immediately and keep everything strictly in memory.</p>
@@ -2157,6 +2158,7 @@
           `}
         `;
         document.getElementById('btn-panel-ephemeral').addEventListener('click', toggleEphemeralMode);
+        document.getElementById('btn-goto-password').addEventListener('click', () => { if (window.sdpdfOpenTool) window.sdpdfOpenTool('password'); });
         const applyBtn = document.getElementById('btn-apply-lock');
         if (applyBtn) applyBtn.addEventListener('click', async () => {
           const pw = document.getElementById('protect-pass-input').value.trim();
@@ -2363,11 +2365,23 @@
     // =========================================================================
     // ACROFORM EXTRACTION + UPLOAD + UNIVERSAL IMAGE NORMALIZATION FOR SCANNING
     // =========================================================================
+    // Field type by class. pdf-lib.min.js renames its classes when minified, so constructor.name
+    // ('r', 'n'…) cannot be used; instanceof works with the minified build.
+    function pdfLibFieldKind(f) {
+      const L = window.PDFLib || {};
+      if (L.PDFTextField && f instanceof L.PDFTextField) return 'PDFTextField';
+      if (L.PDFCheckBox && f instanceof L.PDFCheckBox) return 'PDFCheckBox';
+      if (L.PDFDropdown && f instanceof L.PDFDropdown) return 'PDFDropdown';
+      if (L.PDFOptionList && f instanceof L.PDFOptionList) return 'PDFOptionList';
+      if (L.PDFRadioGroup && f instanceof L.PDFRadioGroup) return 'PDFRadioGroup';
+      return f && f.constructor ? f.constructor.name : '';
+    }
+
     function extractAcroFormFields(libDoc) {
       const result = [];
       try {
         for (const f of libDoc.getForm().getFields()) {
-          const name = f.getName(), ctor = f.constructor.name;
+          const name = f.getName(), ctor = pdfLibFieldKind(f);
           if (ctor === 'PDFTextField') result.push({ name, kind: 'text', value: f.getText() || '' });
           else if (ctor === 'PDFCheckBox') result.push({ name, kind: 'checkbox', value: f.isChecked() });
           else if (ctor === 'PDFDropdown') result.push({ name, kind: 'dropdown', value: (f.getSelected() || [])[0] || '', options: f.getOptions() || [] });
@@ -2383,6 +2397,7 @@
     const MAX_SCAN_DIMENSION = 2400;
 
     function openPdfJsWithPasswordPrompt(rawBytes, filename) {
+      openPdfJsWithPasswordPrompt.lastPassword = '';
       return new Promise((resolve, reject) => {
         const loadingTask = pdfjsLib.getDocument({ data: rawBytes.slice(0) });
         loadingTask.onPassword = (updatePassword, reason) => {
@@ -2403,6 +2418,7 @@
             const submit = () => {
               const pw = inp.value;
               closeModal();
+              openPdfJsWithPasswordPrompt.lastPassword = pw;
               updatePassword(pw);
             };
             document.getElementById('btn-enc-open').addEventListener('click', submit);
@@ -2449,9 +2465,25 @@
       }
       showToast(`Opening ${file.name}...`);
       try {
-        const rawBytes = new Uint8Array(await file.arrayBuffer());
+        let rawBytes = new Uint8Array(await file.arrayBuffer());
         if (!window.pdfjsLib) throw new Error('PDF.js renderer unavailable');
-        const pdfProxy = await openPdfJsWithPasswordPrompt(rawBytes, file.name);
+        let pdfProxy = await openPdfJsWithPasswordPrompt(rawBytes, file.name);
+        // Password-protected PDF: keep an unlocked copy, so editing, saving and every tool work
+        // (pdf-lib cannot read encrypted files). Protect › Password Protect adds a password back.
+        let unlockedFromPassword = false;
+        if (window.sdpdfQpdf) {
+          const plain = await window.sdpdfQpdf.unlockIfEncrypted(rawBytes, pdfProxy, openPdfJsWithPasswordPrompt.lastPassword);
+          if (plain) {
+            try {
+              const plainProxy = await pdfjsLib.getDocument({ data: plain.slice(0) }).promise;
+              if (plainProxy.numPages === pdfProxy.numPages) {
+                try { pdfProxy.destroy(); } catch (e) {}
+                pdfProxy = plainProxy; rawBytes = plain; unlockedFromPassword = true;
+              } else { try { plainProxy.destroy(); } catch (e) {} }
+            } catch (e) { console.warn('Unlocked copy did not open; keeping the original', e); }
+          }
+        }
+        openPdfJsWithPasswordPrompt.lastPassword = '';
         const docId = uid('doc-up');
         pdfJsRegistry[docId] = pdfProxy;
         rawBytesRegistry[docId] = rawBytes;
@@ -2481,6 +2513,7 @@
           starred: false, locked: false, passcodeHash: '', passcodeSalt: '', type: 'pdf-binary', indexingComplete: false,
           metadata: realMeta, sanitizationReport: sanRep, acroFormFields: acroFields, bookmarks: [], comments: [], pages
         };
+        if (unlockedFromPassword) newDoc.unlockedFromPassword = true;
         state.docs.unshift(newDoc);
         schedulePersist();
         openDocument(newDoc.id);
@@ -2652,7 +2685,7 @@
         for (const f of form.getFields()) {
           const name = f.getName();
           if (formValuesMap[name] === undefined) continue;
-          const val = formValuesMap[name], ctor = f.constructor.name;
+          const val = formValuesMap[name], ctor = pdfLibFieldKind(f);
           if (ctor === 'PDFCheckBox') { if (val) f.check(); else f.uncheck(); }
           else if (ctor === 'PDFDropdown') { try { f.select(String(val)); } catch (e) {} }
           else if (ctor === 'PDFOptionList') { try { f.select(Array.isArray(val) ? val.map(String) : [String(val)]); } catch (e) {} }
@@ -2832,7 +2865,18 @@
       showToast('Compressing PDF bytes...');
       try {
         const origSize = rawBytesRegistry[doc.id] ? rawBytesRegistry[doc.id].byteLength : null;
-        const compressedBytes = await buildRealPdfBytes(doc, { compression: level });
+        let compressedBytes = await buildRealPdfBytes(doc, { compression: level });
+        // Extra lossless pass with qpdf (recompresses streams, drops unused resources); kept only if smaller.
+        if (window.sdpdfQpdf) {
+          try {
+            const q = await window.sdpdfQpdf.optimize(compressedBytes);
+            if (q && q.byteLength > 8 && q.byteLength < compressedBytes.byteLength) {
+              const check = await pdfjsLib.getDocument({ data: q.slice(0) }).promise;
+              if (check.numPages === doc.pages.length) compressedBytes = q;
+              try { check.destroy(); } catch (e) {}
+            }
+          } catch (e) { console.warn('qpdf optimize skipped', e); }
+        }
         const newSize = compressedBytes.byteLength;
         const baseName = doc.name.replace(/\.pdf$/i, '');
         if (origSize && newSize >= origSize) {
@@ -3069,5 +3113,9 @@
   <script src="/sd-pdf-readaloud.js"></script>
   <script src="/sd-pdf-settings.js"></script>
   <script src="/sd-pdf-layout.js"></script>
+  <script src="/sd-pdf-protect.js"></script>
+  <script src="/sd-pdf-toolsearch.js"></script>
+  <script src="/sd-pdf-semantic.js"></script>
+  <script src="/sd-pdf-formdetect.js"></script>
 </body>
 </html>

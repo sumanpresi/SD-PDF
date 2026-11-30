@@ -8,7 +8,7 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 
 **Comment & edit**: highlight, freehand ink, text, native PDF comments, undo, stamps (Approved, Draft, Confidential and others), watermark, page numbers, header and footer.
 
-**Forms & sign**: fill AcroForm fields, draw and place signatures, date stamp.
+**Forms & sign**: fill AcroForm fields, **Make Form Fillable** (finds the blanks, boxes, checkboxes and table cells on a printed or scanned form and turns them into real form fields), draw and place signatures, date stamp.
 
 **Pages**: organize (reorder, rotate, delete, blank page), split or extract by range, every N pages, odd or even, insert pages from another PDF, crop margins.
 
@@ -16,15 +16,17 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 
 **Scans**: Recognize Text (OCR, 17 languages) and searchable PDF copies.
 
-**Assistant**: on-device summary, questions answered from the document with page links, key terms. Gemini can be added with your own API key.
+**Assistant**: on-device summary, questions answered from the document with page links, key terms. Optional **Smart search** finds answers by meaning with the all-MiniLM-L6-v2 model running on the phone (one-time download, then offline). With your own AI key, long documents send only the passages that match the question.
 
-**Protect**: redact (burned in), remove hidden actions and metadata, privacy PIN cover, RAM-only mode.
+**Protect**: real PDF passwords with AES-256 (optionally blocking printing, copying or editing), password-protected PDFs are unlocked on opening so every tool works, redact (burned in), remove hidden actions and metadata, privacy PIN cover, RAM-only mode.
 
 **Cloud**: Google Drive. Open any PDF, save a copy to the `SD-PDF` folder, or update the original.
 
 **Settings**: one screen for your Google account (sign in, switch, sign out), AI providers and API keys (Gemini, OpenAI, Claude, OpenRouter, Groq, Mistral, DeepSeek, xAI, Perplexity, Together, or any OpenAI-compatible server) with live model lists and a Test button, display (theme, text size, quick-tools bar), storage and privacy, settings backup, install and updates.
 
 **Galaxy Z Fold & multitasking**: adapts to the cover screen, inner screen, landscape, split screen, pop-up view and Flex mode; page controls always stay on screen; drop PDFs or photos from other apps to open them; press and hold a tab to reorder; two SD-PDF windows stay in sync.
+
+**Tool search**: type what you want in plain words ("make this smaller", "put a password") in All tools.
 
 **App**: install to the home screen, works offline, opens PDFs from Files ("Open with"), receives PDFs and images from Android's Share menu.
 
@@ -36,6 +38,10 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 | `sd-pdf-plus.js` | Added tools: Drive, OCR, Liquid Mode, outline, split, insert, crop, watermark, header/footer, stamps, images to PDF, properties, print, assistant, settings |
 | `sd-pdf-settings.js` | Settings screen and the AI provider router used by the Assistant |
 | `sd-pdf-layout.js` | Fold / split-screen / pop-up layout, drag and drop, tab reordering, multi-window sync |
+| `sd-pdf-protect.js`, `sd-pdf-qpdf-worker.js`, `vendor/qpdf/` | Password Protect (AES-256), unlocking encrypted PDFs, extra lossless compression, using qpdf compiled to WebAssembly |
+| `sd-pdf-semantic.js`, `sd-pdf-embed-worker.js` | Assistant Smart search: on-device MiniLM meaning vectors (Transformers.js), cached in IndexedDB |
+| `sd-pdf-toolsearch.js` | Plain-words tool search in All tools |
+| `sd-pdf-formdetect.js` | Make Form Fillable: detects blanks on flat forms and adds real AcroForm fields |
 | `sw.js` | Offline cache and share target |
 | `manifest.webmanifest` | Install, file handler, share target |
 

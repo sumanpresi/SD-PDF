@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
 
 import com.google.androidbrowserhelper.trusted.LauncherActivity;
 import com.google.androidbrowserhelper.trusted.TwaLauncher;
@@ -26,6 +27,18 @@ public class SdPdfLauncherActivity extends LauncherActivity {
     protected TwaLauncher createTwaLauncher() {
         String chrome = installedChrome();
         return chrome != null ? new TwaLauncher(this, chrome) : super.createTwaLauncher();
+    }
+
+    /**
+     * Files come to this screen only from OpenPdfActivity, as copies in SD-PDF's own storage
+     * (authority "<package>.files"), after it has read them from the sending app. Those copies are
+     * trusted; any other content URI goes through the library's normal check.
+     */
+    @Override
+    protected boolean isTrustedContentUri(Uri uri) {
+        if (uri != null && "content".equalsIgnoreCase(uri.getScheme())
+                && (getPackageName() + ".files").equals(uri.getAuthority())) return true;
+        return super.isTrustedContentUri(uri);
     }
 
     private String installedChrome() {

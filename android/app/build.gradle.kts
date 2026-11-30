@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.sumanpresi.sdpdf"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.sumanpresi.sdpdf"
@@ -49,6 +49,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
+    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.7.4")
     implementation("androidx.core:core:1.13.1")
 }
