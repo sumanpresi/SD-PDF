@@ -106,7 +106,10 @@ public class OpenFileTwaActivity extends Activity {
         public void onNavigationEvent(int navigationEvent, Bundle extras) {
             if (navigationEvent != NAVIGATION_FINISHED || channelRequested || session == null) return;
             channelRequested = true;
-            boolean ok = session.requestPostMessageChannel(ORIGIN, ORIGIN, new Bundle());
+            // The one-argument form names the origin the app speaks as (validated through
+            // use_as_origin in assetlinks.json); messages go to the page that just loaded. The
+            // newer three-argument form needs a newer androidx.browser than 1.0.19's build uses.
+            boolean ok = session.requestPostMessageChannel(ORIGIN);
             Log.d(TAG, "requested message channel: " + ok);
             if (!ok) main.post(() -> giveUp("SD-PDF could not pass the file to the page. Please update Google Chrome."));
         }
