@@ -1,0 +1,46 @@
+# Checks that the Android app still builds when a pull request changes it. Nothing is signed or
+# published here; the real APK is built and released by build-apk.yml after merging to main.
+name: Check SD-PDF APK build
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/check-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages (API 35)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build the APK (unsigned check)
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log
+
+      - name: Explain a failed build
+        if: failure()
+        run: |
+          [ -f build.log ] && grep -E "error:|ERROR|FAILED|What went wrong|AAPT|Could not|requires|compileSdk" -A4 build.log | head -80 || true

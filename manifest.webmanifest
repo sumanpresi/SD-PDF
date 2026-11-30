@@ -17,7 +17,7 @@
     { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "file_handlers": [
-    { "action": "/", "accept": { "application/pdf": [".pdf"] } }
+    { "action": "/", "accept": { "application/pdf": [".pdf"], "image/*": [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".bmp"] } }
   ],
   "share_target": {
     "action": "/share-target",

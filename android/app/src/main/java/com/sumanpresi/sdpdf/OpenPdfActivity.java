@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.widget.Toast;
 
+import androidx.browser.trusted.FileHandlingData;
+import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 import androidx.core.content.FileProvider;
 
 
@@ -21,8 +23,8 @@ import java.util.ArrayList;
 /**
  * Receives "Open with SD-PDF" (ACTION_VIEW) and "Share to SD-PDF" (ACTION_SEND / SEND_MULTIPLE)
  * for PDFs and pictures from My Files, Gmail, WhatsApp, Drive…
- * Copies each file into SD-PDF's own cache and hands the copies to the web app through its share
- * target, so the file opens as a tab in SD-PDF.
+ * Copies each file into SD-PDF's own cache and hands the copies to Chrome as files to open
+ * (file handling), so each file opens as a tab in SD-PDF.
  *
  * The copy matters: WhatsApp and Gmail only lend their file to the app they hand it to, and
  * the loan ends when that screen closes. Passed straight on, Chrome could not read the file
@@ -80,23 +82,43 @@ public class OpenPdfActivity extends Activity {
     private void openApp(ArrayList<Uri> files) {
         Intent out = new Intent(this, SdPdfLauncherActivity.class);
         if (files != null && !files.isEmpty()) {
-            if (files.size() == 1) {
-                out.setAction(Intent.ACTION_SEND);
-                out.putExtra(Intent.EXTRA_STREAM, files.get(0));
-            } else {
-                out.setAction(Intent.ACTION_SEND_MULTIPLE);
-                out.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
-            }
-            out.setType(shareType(files));
+            // Hand the copies to Chrome as files to open (Android "file handling", the same way
+            // Acrobat opens a file it is given). Chrome reads them straight from SD-PDF's own
+            // storage and gives them to the web app (window.launchQueue). This replaces passing
+            // them through the share target, which could arrive empty for some files.
+            out.setAction(Intent.ACTION_VIEW);
+            out.setDataAndType(files.get(0), typeForName(files.get(0)));
+            out.putExtra(TrustedWebActivityIntentBuilder.EXTRA_FILE_HANDLING_DATA,
+                    new FileHandlingData(files).toBundle());
             ClipData clip = ClipData.newRawUri("file", files.get(0));
             for (int i = 1; i < files.size(); i++) clip.addItem(new ClipData.Item(files.get(i)));
             out.setClipData(clip);
-            out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            // Also let Chrome itself read the copies, whichever Chrome opens the app.
+            for (String pkg : new String[]{"com.android.chrome", "com.chrome.beta"}) {
+                for (Uri u : files) {
+                    try {
+                        grantUriPermission(pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    } catch (RuntimeException ignored) { }
+                }
+            }
         }
         // Own task straight away (as the launcher icon does), instead of opening inside WhatsApp.
         out.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(out);
         finish();
+    }
+
+    private static String typeForName(Uri u) {
+        String n = String.valueOf(u.getLastPathSegment()).toLowerCase();
+        if (n.endsWith(".pdf")) return "application/pdf";
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".webp")) return "image/webp";
+        if (n.endsWith(".gif")) return "image/gif";
+        if (n.endsWith(".heic")) return "image/heic";
+        if (n.endsWith(".heif")) return "image/heif";
+        if (n.endsWith(".bmp")) return "image/bmp";
+        return "image/jpeg";
     }
 
     /** Files attached to a Share (EXTRA_STREAM: one Uri for SEND, a list for SEND_MULTIPLE). */
@@ -118,16 +140,6 @@ public class OpenPdfActivity extends Activity {
         try { t = getContentResolver().getType(uri); } catch (Exception ignored) { }
         if ((t == null || t.isEmpty() || "application/octet-stream".equals(t)) && in != null) t = in.getType();
         return t == null ? "" : t.toLowerCase();
-    }
-
-    /** One type covering all the copies; the web app tells PDFs and pictures apart by name. */
-    private static String shareType(ArrayList<Uri> files) {
-        boolean pdf = false, image = false;
-        for (Uri u : files) {
-            String n = String.valueOf(u.getLastPathSegment()).toLowerCase();
-            if (n.endsWith(".pdf")) pdf = true; else image = true;
-        }
-        return pdf && image ? "*/*" : image ? "image/*" : "application/pdf";
     }
 
     private String displayName(Uri uri, String type) {
