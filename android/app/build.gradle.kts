@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.sumanpresi.sdpdf"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.sumanpresi.sdpdf"
