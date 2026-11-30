@@ -1126,6 +1126,12 @@
     });
   }
   async function checkShareInbox() {
+    if (/[?&]shared=retry\b/.test(location.search)) {
+      history.replaceState(null, '', location.pathname);
+      await whenAppReady();
+      if (typeof showToast === 'function') showToast('SD-PDF was just getting ready. Please share or open the file again.');
+      return;
+    }
     if (!location.search.includes('shared=1') || !('caches' in window)) return;
     try {
       const cache = await caches.open('sdpdf-share-inbox');
@@ -1137,6 +1143,7 @@
       }
       history.replaceState(null, '', location.pathname);
       if (files.length) handleIncomingFiles(files);
+      else { await whenAppReady(); if (typeof showToast === 'function') showToast('The shared file did not arrive. Please share or open it again.'); }
     } catch (e) { console.warn('share inbox', e); }
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
