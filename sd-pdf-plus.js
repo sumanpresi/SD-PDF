@@ -1118,12 +1118,36 @@
       else if (/^image\//.test(f.type)) await handleScanImageUpload(f);
     }
   }
+  // The Android app opens SD-PDF with ?incoming=N when it is handing over N files (a PDF opened or
+  // shared from WhatsApp, Gmail, My Files…). They arrive through launchQueue; if none do, say so
+  // instead of leaving an empty screen.
+  let incomingExpected = 0, incomingArrived = false;
+  try {
+    const u = new URL(location.href);
+    incomingExpected = parseInt(u.searchParams.get('incoming') || '0', 10) || 0;
+    if (u.searchParams.has('incoming')) { u.searchParams.delete('incoming'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
+  } catch (e) {}
   if ('launchQueue' in window) {
     window.launchQueue.setConsumer(async (params) => {
       if (!params.files || !params.files.length) return;
-      const files = await Promise.all(params.files.map(h => h.getFile()));
-      handleIncomingFiles(files);
+      incomingArrived = true;
+      const files = [];
+      for (const h of params.files) {
+        try { files.push(await h.getFile()); } catch (e) { console.warn('launch file', e); }
+      }
+      if (files.length) handleIncomingFiles(files);
+      else { await whenAppReady(); if (typeof showToast === 'function') showToast('SD-PDF could not read that file. Please open or share it again.', 'error'); }
     });
+  }
+  if (incomingExpected) {
+    (async () => {
+      await whenAppReady();
+      for (let i = 0; i < 40 && !incomingArrived; i++) await sleep(250);
+      if (incomingArrived || typeof showToast !== 'function') return;
+      showToast('launchQueue' in window
+        ? 'The file did not reach SD-PDF. Please open or share it again.'
+        : 'The file did not reach SD-PDF. Please update Google Chrome from the Play Store, then open the file again.', 'error');
+    })();
   }
   async function checkShareInbox() {
     if (/[?&]shared=retry\b/.test(location.search)) {

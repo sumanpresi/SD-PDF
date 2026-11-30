@@ -21,8 +21,8 @@ import java.util.ArrayList;
 /**
  * Receives "Open with SD-PDF" (ACTION_VIEW) and "Share to SD-PDF" (ACTION_SEND / SEND_MULTIPLE)
  * for PDFs and pictures from My Files, Gmail, WhatsApp, Drive…
- * Copies each file into SD-PDF's own cache and hands the copies to the web app through its share
- * target, so the file opens as a tab in SD-PDF.
+ * Copies each file into SD-PDF's own cache and hands the copies to the web app as opened files
+ * (window.launchQueue, see SdPdfLauncherActivity), so each one opens as a tab in SD-PDF.
  *
  * The copy matters: WhatsApp and Gmail only lend their file to the app they hand it to, and
  * the loan ends when that screen closes. Passed straight on, Chrome could not read the file
@@ -52,12 +52,15 @@ public class OpenPdfActivity extends Activity {
             //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
             File[] old = dir.listFiles();
-            if (old != null) for (File f : old) if (System.currentTimeMillis() - f.lastModified() > 86_400_000L) //noinspection ResultOfMethodCallIgnored
-                f.delete();
+            if (old != null) for (File f : old) if (System.currentTimeMillis() - f.lastModified() > 86_400_000L) deleteAll(f);
             for (Uri src : sources) {
                 try {
                     String name = safeName(displayName(src, typeOf(src, in)));
-                    File out = new File(dir, System.currentTimeMillis() + "_" + name);
+                    // One folder per copy, so the file keeps its own name (SD-PDF shows it as the tab title).
+                    File box = new File(dir, System.currentTimeMillis() + "_" + copies.size());
+                    //noinspection ResultOfMethodCallIgnored
+                    box.mkdirs();
+                    File out = new File(box, name);
                     try (InputStream is = getContentResolver().openInputStream(src);
                          OutputStream os = new FileOutputStream(out)) {
                         if (is == null) continue;
@@ -80,14 +83,11 @@ public class OpenPdfActivity extends Activity {
     private void openApp(ArrayList<Uri> files) {
         Intent out = new Intent(this, SdPdfLauncherActivity.class);
         if (files != null && !files.isEmpty()) {
-            if (files.size() == 1) {
-                out.setAction(Intent.ACTION_SEND);
-                out.putExtra(Intent.EXTRA_STREAM, files.get(0));
-            } else {
-                out.setAction(Intent.ACTION_SEND_MULTIPLE);
-                out.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
-            }
-            out.setType(shareType(files));
+            // Opened as files (the web app's launchQueue), not as a Share: Chrome's share route
+            // reached the web app with the file missing, on Chrome and on Samsung Internet alike.
+            out.setAction(Intent.ACTION_VIEW);
+            out.setData(Uri.parse(SdPdfLauncherActivity.START_URL + "&incoming=" + files.size()));
+            out.putParcelableArrayListExtra(SdPdfLauncherActivity.EXTRA_FILES, files);
             ClipData clip = ClipData.newRawUri("file", files.get(0));
             for (int i = 1; i < files.size(); i++) clip.addItem(new ClipData.Item(files.get(i)));
             out.setClipData(clip);
@@ -97,6 +97,13 @@ public class OpenPdfActivity extends Activity {
         out.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(out);
         finish();
+    }
+
+    private static void deleteAll(File f) {
+        File[] inner = f.listFiles();
+        if (inner != null) for (File c : inner) deleteAll(c);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
     }
 
     /** Files attached to a Share (EXTRA_STREAM: one Uri for SEND, a list for SEND_MULTIPLE). */
@@ -118,16 +125,6 @@ public class OpenPdfActivity extends Activity {
         try { t = getContentResolver().getType(uri); } catch (Exception ignored) { }
         if ((t == null || t.isEmpty() || "application/octet-stream".equals(t)) && in != null) t = in.getType();
         return t == null ? "" : t.toLowerCase();
-    }
-
-    /** One type covering all the copies; the web app tells PDFs and pictures apart by name. */
-    private static String shareType(ArrayList<Uri> files) {
-        boolean pdf = false, image = false;
-        for (Uri u : files) {
-            String n = String.valueOf(u.getLastPathSegment()).toLowerCase();
-            if (n.endsWith(".pdf")) pdf = true; else image = true;
-        }
-        return pdf && image ? "*/*" : image ? "image/*" : "application/pdf";
     }
 
     private String displayName(Uri uri, String type) {

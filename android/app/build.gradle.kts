@@ -50,5 +50,7 @@ android {
 
 dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
+    // 1.9 adds Trusted Web Activity file handling (FileHandlingData), used to open shared PDFs.
+    implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.core:core:1.13.1")
 }

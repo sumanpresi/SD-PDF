@@ -10,6 +10,11 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/build-apk.yml'
+  # Pull requests: build and keep the APK as a test download; nothing is published.
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
 
 permissions:
   contents: write   # needed to publish the Release with the APK
@@ -83,6 +88,7 @@ jobs:
           rm -f sdpdf-signing.p12
 
       - name: Approve this key on the website (assetlinks.json)
+        if: github.event_name != 'pull_request'
         working-directory: .
         run: |
           # Lets the app open the website full-screen without a browser bar. Only the public
@@ -117,6 +123,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
