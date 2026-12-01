@@ -327,6 +327,7 @@
     if ($('sd-acc-out')) $('sd-acc-out').onclick = () => {
       try { google.accounts.oauth2.revoke(drive.token, () => {}); } catch (e) {}
       drive.token = null; drive.user = null; try { sessionStorage.removeItem('sdpdf.gtoken'); } catch (e) {}
+      LS.set('googleName', ''); LS.set('googleHint', '');
       toast('Signed out of Google'); refresh();
     };
     if (signed && !u && drive) drive.whoami().then(() => { if (current === 'account' && !$('sd-settings').classList.contains('hidden')) refresh(); }).catch(() => {});
