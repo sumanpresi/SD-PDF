@@ -145,6 +145,11 @@
     html.sdpdf-loading #doc-tabs-bar, html.sdpdf-loading #pdf-pages-container, html.sdpdf-loading #view-home > * { visibility: hidden; }
     html.sdpdf-loading #view-reader::after { content: ''; position: absolute; left: 50%; top: 40%; width: 28px; height: 28px; margin-left: -14px; border: 3px solid #fecaca; border-top-color: #dc2626; border-radius: 50%; animation: sdpdf-spin .8s linear infinite; }
     @keyframes sdpdf-spin { to { transform: rotate(360deg); } }
+    /* Quick tools: settled before first paint so they don't jump on refresh (see sd-pdf-layout.js) */
+    #floating-quick-tools { top: 44px !important; }
+    html.qt-docked #floating-quick-tools{position:static!important;left:auto!important;top:auto!important;transform:none!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;padding:0!important;max-height:none!important;overflow:visible!important;align-items:center}
+    html.qt-docked #floating-quick-tools #qt-grip,html.qt-docked #floating-quick-tools #qt-toggle{display:none!important}
+    #qt-dock-sep{width:24px;height:1px;background:#e2e8f0;margin:4px 0;flex:none}
   </style>
 </head>
 <body class="bg-surface-100 text-slate-900 flex flex-col h-full select-none">
@@ -392,6 +397,20 @@
           <i data-lucide="undo-2" class="w-4 h-4"></i>
         </button>
       </div>
+      <script>
+        /* Put the quick tools where they belong before the first paint: docked in the left column,
+           or at the spot they were dragged to. (sd-pdf-layout.js takes over once it loads.) */
+        (function () { try {
+          var b = document.getElementById('floating-quick-tools'), h = document.documentElement;
+          if (localStorage.getItem('sdpdf.qtDock') === '1' && matchMedia('(min-width: 768px)').matches) {
+            var rail = document.querySelector('#view-reader > aside');
+            if (rail) { var sep = document.createElement('div'); sep.id = 'qt-dock-sep'; rail.appendChild(sep); rail.appendChild(b); h.classList.add('qt-docked'); }
+          } else {
+            var p = JSON.parse(localStorage.getItem('sdpdf.qtPos') || 'null');
+            if (p && isFinite(p.x) && isFinite(p.y)) { b.style.setProperty('left', p.x + 'px', 'important'); b.style.setProperty('top', p.y + 'px', 'important'); }
+          }
+        } catch (e) {} })();
+      </script>
 
       <!-- Center Scrollable PDF Document Canvas -->
       <div id="pdf-viewport" class="pdf-canvas-bg flex-1 overflow-auto bg-slate-200/80 relative flex flex-col items-center py-5 px-3 sm:px-8 pb-28 sm:pb-12">
