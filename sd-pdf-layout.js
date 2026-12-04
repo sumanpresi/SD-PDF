@@ -119,6 +119,7 @@
   function applyDock() {
     const bar = $('floating-quick-tools'), rail = railEl(); if (!bar || !rail) return;
     const want = dockPref() && wide.matches;
+    const changed = want !== qtDocked() || (want && bar.parentElement !== rail) || (!want && bar.parentElement === rail);
     if (want && bar.parentElement !== rail) {
       let sep = $('qt-dock-sep');
       if (!sep) { sep = document.createElement('div'); sep.id = 'qt-dock-sep'; }
@@ -136,8 +137,11 @@
       if (b.dataset.icon !== icon) { b.dataset.icon = icon; b.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4"></i>`; try { lucide.createIcons(); } catch (e) {} }
       b.style.display = wide.matches ? '' : 'none';
     }
+    if (!changed) return;   // applyQuickTools runs on every resize/re-render: do nothing unless the bar moved
     if (!want && qtSavedPos()) requestAnimationFrame(restoreQt);
-    window.dispatchEvent(new Event('resize'));   // the pen-colour bar re-places itself next to the tools
+    // let the pen-colour bar re-place itself next to the tools — once, on the next frame (a synchronous
+    // resize here would re-enter applyQuickTools via the layout classifier and loop forever)
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }
   function ensureDockBtn() {
     const bar = $('floating-quick-tools'); if (!bar || $('qt-dock')) return;
