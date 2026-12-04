@@ -457,10 +457,13 @@
 
   /* Header: give document tabs room on narrower windows */
   html.lay-compact #btn-liquid-top{display:none!important}
-  html.lay-medium #btn-ephemeral-badge,html.lay-compact #btn-ephemeral-badge{display:none!important}
+  /* Local Save / RAM-only switch: icon only on medium windows instead of vanishing */
+  html.lay-medium #ephemeral-badge-label,html.lay-compact #ephemeral-badge-label{display:none!important}
+  html.lay-medium #btn-ephemeral-badge{padding:6px!important}
   html.lay-compact #doc-tabs-bar>div{max-width:128px}
   html.lay-compact.lay-reader #btn-brand-home{display:none!important}   /* Home is in the bottom bar */
-  @media (max-width:440px){ #pl-save-state{max-width:21px;overflow:hidden;padding-left:5px!important;padding-right:5px!important} }
+  /* Save status: just the icon on narrow phones (text was being cut mid-word) */
+  @media (max-width:440px){ #pl-save-state .ss-t{display:none} #pl-save-state{padding-left:6px!important;padding-right:6px!important} }
   #doc-tabs-bar>div.sd-tab-dragging{opacity:.75;transform:scale(1.06);box-shadow:0 4px 14px rgba(0,0,0,.18);outline:2px solid #2563eb;z-index:5}
 
   /* Quick tools: folded state shows only the active tool + the toggle */
