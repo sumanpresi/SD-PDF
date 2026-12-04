@@ -38,7 +38,8 @@
   #pl-org .og-tile.dragging{opacity:.3}
   #pl-org .og-ins{position:absolute;width:4px;border-radius:2px;background:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.2);pointer-events:none;display:none;z-index:5}
   #pl-org-ghost{position:fixed;z-index:90;pointer-events:none;width:96px;transform:translate(-50%,-60%) rotate(-3deg);filter:drop-shadow(0 10px 18px rgba(15,23,42,.3))}
-  #pl-org-ghost .og-page{max-width:100%;max-height:none;background:#fff}
+  #pl-org-ghost .og-page{position:absolute;left:50%;top:50%;max-width:none;max-height:none;margin:0;background:#fff;overflow:hidden;box-shadow:0 1px 3px rgba(15,23,42,.18),0 0 0 1px rgba(15,23,42,.06);transform-origin:50% 50%}
+  #pl-org-ghost .og-page img,#pl-org-ghost .og-page canvas{display:block;width:100%;height:auto}
   #pl-org-ghost .og-count{position:absolute;top:-8px;right:-8px;background:#2563eb;color:#fff;font-size:12px;font-weight:700;border-radius:999px;min-width:24px;height:24px;display:flex;align-items:center;justify-content:center;padding:0 6px}
   #pl-org .og-help{font-size:11px;color:#64748b;padding:0 2px 10px}
   #pl-org .og-zoom{display:flex;align-items:center;gap:4px}
@@ -319,8 +320,20 @@
       if (!selected.has(p.id)) { s.ids = new Set([p.id]); } else s.ids = new Set(selected);
       grid.querySelectorAll('.og-tile').forEach(t => { if (s.ids.has(t.dataset.id)) t.classList.add('dragging'); });
       const g = document.createElement('div'); g.id = 'pl-org-ghost';
+      // The ghost lives on <body>, outside #pl-org, so it must carry its own size: copy the
+      // thumbnail's exact layout box (HTML pages are a 740px-wide inner scaled down, so a plain
+      // innerHTML copy grows to full page height), then shrink the whole copy to a small preview.
       const src = s.tile.querySelector('.og-page');
-      g.innerHTML = `<div class="og-page" style="transform:${src.style.transform || ''}">${src.innerHTML}</div>${s.ids.size > 1 ? `<div class="og-count">${s.ids.size}</div>` : ''}`;
+      const bw = src.offsetWidth || 100, bh = src.offsetHeight || 130;
+      const rot = (((p.rotation || 0) % 360) + 360) % 360, side = rot === 90 || rot === 270;
+      const vw = side ? bh : bw, vh = side ? bw : bh;
+      const f = Math.min(1, 110 / Math.max(vw, vh, 1));
+      g.style.width = Math.round(vw * f) + 'px'; g.style.height = Math.round(vh * f) + 'px';
+      const pg = src.cloneNode(true);
+      pg.style.width = bw + 'px'; pg.style.height = bh + 'px';
+      pg.style.transform = `translate(-50%,-50%) scale(${f}) rotate(${rot}deg)`;
+      g.appendChild(pg);
+      if (s.ids.size > 1) { const c = document.createElement('div'); c.className = 'og-count'; c.textContent = s.ids.size; g.appendChild(c); }
       document.body.appendChild(g); s.ghost = g;
       try { navigator.vibrate && navigator.vibrate(15); } catch (e) {}
       moveDrag(s.x, s.y);
