@@ -1,6 +1,6 @@
 /* SD-PDF selection menu — right-click selected words or lines (or long-press on touch) for:
  *   Copy · Highlight (5 colours) · Underline · Strikethrough · Add comment · Add link · Search the web
- * Comments and links open in a panel docked beside the page (bottom sheet on phones). Links can go
+ * Comments open in a box docked on the left of the page, links in a panel on the right (bottom sheet on phones). Links can go
  * to the web or to words/pages in this PDF; page links get an automatic link back on the target.
  * Right-click an empty spot on a page: Add comment here · Select all text on this page.
  * Right-click a link you added: Open · Edit · Remove.
@@ -31,7 +31,12 @@
   #pl-ctx .danger,#pl-ctx .danger svg{color:#e11d48}
   .pl-side{display:none;flex-direction:column;width:20rem;flex:none;background:#fff;border-left:1px solid #e2e8f0;z-index:30;min-height:0;font:13px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
   .pl-side.on{display:flex}
-  body.pl-cmt-open #tool-panel{display:none!important}
+  body.pl-lnk-open #tool-panel{display:none!important}
+  .pl-side.pl-left{border-left:0;border-right:1px solid #e2e8f0}
+  @media (min-width:768px){
+    body.pl-cmt-open #left-drawer{display:none!important}
+    body.pl-cmt-open #floating-quick-tools{left:calc(4rem + 20rem + 10px)!important}   /* keep the tools beside the box (unless you moved them) */
+  }
   .pl-side .pc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0}
   .pl-side .pc-t{font-weight:700;font-size:14px}
   .pl-side .pc-sub{font-size:11px;color:#64748b;margin-top:2px}
@@ -82,7 +87,7 @@
   @media (max-width:767px){
     .pl-side{position:fixed;left:0;right:0;bottom:56px;width:auto;max-height:46vh;border-left:0;border-top:1px solid #e2e8f0;border-radius:18px 18px 0 0;box-shadow:0 -10px 30px rgba(15,23,42,.18)}
     .pl-side textarea{min-height:64px}
-    body.pl-cmt-open #pdf-viewport{padding-bottom:50vh!important}
+    body.pl-cmt-open #pdf-viewport,body.pl-lnk-open #pdf-viewport{padding-bottom:50vh!important}
   }
   .annotation-layer .pl-link{position:absolute;pointer-events:none;border-bottom:1.5px solid rgba(37,99,235,.55);border-radius:2px;cursor:pointer}
   body.pl-sel .annotation-layer .pl-link{pointer-events:auto}
@@ -229,8 +234,9 @@
         <div class="pc-lt" id="pl-cmt-lt"></div>
         <div class="pc-list" id="pl-cmt-list"></div>
       </div>`;
-    const tp = $('tool-panel'), host = (tp && tp.parentElement) || $('view-reader') || document.body;
-    if (tp) tp.after(el); else host.appendChild(el);
+    el.classList.add('pl-left');
+    const ld = $('left-drawer'), vp = $('pdf-viewport');
+    if (ld) ld.after(el); else if (vp) vp.before(el); else ($('view-reader') || document.body).appendChild(el);
     $('pl-cmt-x').onclick = closePanel; $('pl-cmt-cancel').onclick = closePanel;
     $('pl-cmt-post').onclick = postPending;
     $('pl-cmt-ta').addEventListener('keydown', e => {
@@ -284,7 +290,7 @@
   function closePanel() {
     pend = null;
     const el = $('pl-cmt'); if (el) el.classList.remove('on');
-    sideClosedIfNone();
+    document.body.classList.remove('pl-cmt-open');
     paintPending();
   }
   function postPending() {
@@ -342,8 +348,8 @@
   // started is added on the target automatically (on the selected words, or as a small
   // "Back to p.N" tag at the top of the target page).
   let lnk = null;    // { src: {groups, quote, pIdx}, mode, target, edit }
-  function sideOpen() { document.body.classList.add('pl-cmt-open'); }
-  function sideClosedIfNone() { if (!pend && !lnk) document.body.classList.remove('pl-cmt-open'); }
+  function sideOpen() { document.body.classList.add('pl-lnk-open'); }
+  function sideClosedIfNone() { if (!lnk) document.body.classList.remove('pl-lnk-open'); }
   function ensureLinkPanel() {
     let el = $('pl-lnk'); if (el) return el;
     el = document.createElement('aside'); el.id = 'pl-lnk'; el.className = 'pl-side';
