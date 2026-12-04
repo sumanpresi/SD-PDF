@@ -240,7 +240,7 @@
       </div>`;
     document.body.appendChild(root);
     $('sd-set-back').onclick = closeSettings;
-    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings(); });
+    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeSettings(); } });
     return root;
   }
 

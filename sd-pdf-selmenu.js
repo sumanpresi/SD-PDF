@@ -241,7 +241,7 @@
     $('pl-cmt-post').onclick = postPending;
     $('pl-cmt-ta').addEventListener('keydown', e => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); postPending(); }
-      else if (e.key === 'Escape') { e.preventDefault(); closePanel(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePanel(); }
     });
     return el;
   }
@@ -378,7 +378,7 @@
     $('pl-lnk-save').onclick = saveLink;
     el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => setLinkMode(b.dataset.m));
     ['pl-lnk-url', 'pl-lnk-pg'].forEach(id => $(id).addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); saveLink(); } else if (e.key === 'Escape') { e.preventDefault(); closeLinkPanel(); }
+      if (e.key === 'Enter') { e.preventDefault(); saveLink(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLinkPanel(); }
     }));
     $('pl-lnk-pg').addEventListener('input', () => {
       if (lnk && lnk.target && +$('pl-lnk-pg').value !== lnk.target.pIdx + 1) { lnk.target = null; showTarget(); paintLinkPending(); }
@@ -675,7 +675,7 @@
     if (state.cursorTool && state.cursorTool !== 'select') return;
     e.preventDefault(); e.stopPropagation(); openLink(a);
   }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (menu) closeMenu(); else if (!(e.target.closest && e.target.closest('input,textarea,select'))) { if (pend) closePanel(); if (lnk) closeLinkPanel(); } } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (menu) { closeMenu(); e.preventDefault(); } else if (!(e.target.closest && e.target.closest('input,textarea,select'))) { if (pend || lnk) e.preventDefault(); if (pend) closePanel(); if (lnk) closeLinkPanel(); } } });
   window.addEventListener('wheel', closeMenu, { passive: true });   // real scrolling, not layout shifts
   window.addEventListener('touchmove', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, { passive: true });
   window.addEventListener('resize', closeMenu);
