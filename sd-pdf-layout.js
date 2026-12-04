@@ -89,8 +89,14 @@
   function placeQt(x, y, save) {
     const bar = $('floating-quick-tools'); if (!bar) return;
     const host = bar.offsetParent || bar.parentElement; if (!host) return;
-    const maxX = Math.max(0, host.clientWidth - bar.offsetWidth - 4), maxY = Math.max(0, host.clientHeight - bar.offsetHeight - 4);
-    x = Math.round(Math.min(Math.max(4, x), maxX)); y = Math.round(Math.min(Math.max(4, y), maxY));
+    // Keep the bar inside the visible page area: never under the right Tools panel, the left
+    // drawer / comment box, or off screen. (The saved spot is kept, so it returns when they close.)
+    const hr = host.getBoundingClientRect(), vp = $('pdf-viewport');
+    const vr = vp && vp.offsetWidth ? vp.getBoundingClientRect() : hr;
+    const minX = Math.max(4, vr.left - hr.left + 4), minY = Math.max(4, vr.top - hr.top + 4);
+    const maxX = Math.max(minX, vr.right - hr.left - bar.offsetWidth - 16);   // 16: room for the scrollbar
+    const maxY = Math.max(minY, vr.bottom - hr.top - bar.offsetHeight - 4);
+    x = Math.round(Math.min(Math.max(minX, x), maxX)); y = Math.round(Math.min(Math.max(minY, y), maxY));
     bar.style.setProperty('left', x + 'px', 'important');
     bar.style.setProperty('top', y + 'px', 'important');
     if (save) try { localStorage.setItem(QT_POS_KEY, JSON.stringify({ x, y })); } catch (e) {}
@@ -138,6 +144,12 @@
     g.addEventListener('click', e => e.stopPropagation());
   }
   window.addEventListener('resize', () => { if (qtSavedPos()) requestAnimationFrame(restoreQt); });
+  // Side panels opening/closing change the page area without a window resize: follow it.
+  try {
+    let qtRo = null;
+    const watchVp = () => { const vp = $('pdf-viewport'); if (!vp || qtRo) return; qtRo = new ResizeObserver(() => { if (qtSavedPos()) requestAnimationFrame(restoreQt); }); qtRo.observe(vp); };
+    watchVp(); document.addEventListener('DOMContentLoaded', watchVp);
+  } catch (e) {}
 
   function applyQuickTools() {
     const t = ensureQtToggle();
