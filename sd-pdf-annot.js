@@ -37,6 +37,10 @@
     header { position: relative; }
     #active-tool-banner { position: absolute; left: 0; right: 0; top: 100%; z-index: 26; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
     #floating-quick-tools { top: 44px !important; }
+    #pl-pen-bar.strip { width:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:6px 10px; gap:8px; }
+    #pl-pen-bar.strip .lbl, #pl-pen-bar.strip .help { display:none; }
+    #pl-pen-bar.strip .th { flex:1; min-width:140px; max-width:260px; }
+    #pl-pen-bar.strip input[type=range] { width:auto; flex:1; min-width:120px; }
     @media (max-width: 700px) {
       #pl-pen-bar { left:8px !important; right:8px; top:auto !important; bottom:64px; width:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:6px 8px; gap:6px; }
       #pl-pen-bar .lbl, #pl-pen-bar .help { display:none; }
@@ -426,14 +430,47 @@
     el.querySelectorAll('[data-hc]').forEach(b => b.onclick = () => { state.highlightColor = b.dataset.hc; LS.set('hlColor', state.highlightColor); penBar(); });
     placeBar();
   }
+  // Put the colour / thickness bar where it can't cover the words you're marking: in the grey margin
+  // beside the page (right side first — the tools usually sit on the left), or, when neither margin is
+  // wide enough, as a slim strip along the bottom of the page area (as on phones).
   function placeBar() {
-    const el = $('pl-pen-bar'), qt = $('floating-quick-tools'); if (!el || !qt) return;
-    if (window.innerWidth <= 700) { el.style.left = ''; el.style.top = ''; return; }
-    const r = qt.getBoundingClientRect();
-    el.style.left = Math.min(window.innerWidth - 180, r.right + 8) + 'px';
-    el.style.top = Math.max(60, r.top) + 'px';
+    const el = $('pl-pen-bar'); if (!el) return;
+    if (window.innerWidth <= 700) { el.classList.remove('strip'); el.style.left = el.style.top = el.style.right = el.style.bottom = ''; return; }
+    const vp = $('pdf-viewport'); if (!vp) return;
+    const vr = vp.getBoundingClientRect();
+    const card = [...document.querySelectorAll('#pdf-pages-container .pdf-page-card')].find(c => { const r = c.getBoundingClientRect(); return r.bottom > vr.top && r.top < vr.bottom; });
+    const cr = card ? card.getBoundingClientRect() : vr;
+    const W = el.offsetWidth || 172, need = W + 20;
+    const qt = $('floating-quick-tools'), qr = qt && !document.documentElement.classList.contains('qt-docked') ? qt.getBoundingClientRect() : null;
+    const rightGap = (vr.right - 16) - cr.right;                       // 16: scrollbar
+    const leftStart = Math.max(vr.left, qr && qr.right < cr.left ? qr.right : vr.left);
+    const leftGap = cr.left - leftStart;
+    el.style.right = el.style.bottom = '';
+    if (rightGap >= need) {
+      el.classList.remove('strip');
+      el.style.left = Math.round(cr.right + (rightGap - W) / 2) + 'px';
+      el.style.top = Math.round(vr.top + 12) + 'px';
+    } else if (leftGap >= need) {
+      el.classList.remove('strip');
+      el.style.left = Math.round(leftStart + (leftGap - W) / 2) + 'px';
+      el.style.top = Math.round(Math.max(vr.top + 12, qr && qr.right >= leftStart - 1 && qr.left < leftStart ? qr.top : vr.top + 12)) + 'px';
+    } else {
+      el.classList.add('strip');
+      el.style.left = Math.round(vr.left + 8) + 'px';
+      el.style.right = Math.round(window.innerWidth - vr.right + 24) + 'px';
+      el.style.top = 'auto';
+      el.style.bottom = Math.round(window.innerHeight - vr.bottom + 12) + 'px';
+    }
   }
   window.addEventListener('resize', placeBar);
+  // zoom, side panels and the docked/floating tools change the margins without a window resize
+  try {
+    let rafP = 0; const again = () => { if (rafP) return; rafP = requestAnimationFrame(() => { rafP = 0; placeBar(); }); };
+    const ro2 = new ResizeObserver(again);
+    const watch = () => { const vp = $('pdf-viewport'), pc = $('pdf-pages-container'); if (vp) ro2.observe(vp); if (pc) ro2.observe(pc); };
+    watch(); document.addEventListener('DOMContentLoaded', watch);
+    document.addEventListener('scroll', (e) => { if (e.target && e.target.id === 'pdf-viewport' && $('pl-pen-bar')) again(); }, true);
+  } catch (e) {}
 
   // ---------------------------------------------------------------------------
   // Signatures: open the signature panel from the pen tool, allow deleting saved ones

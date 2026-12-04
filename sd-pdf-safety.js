@@ -373,6 +373,16 @@
     return false;
   }
 
+  // Esc on a keyboard does the same as Back: closes the top-most dialog, Liquid Mode, the page grid,
+  // a tool panel… (screens that handle Esc themselves mark the event as handled first)
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    const t = e.target;
+    if (t && t.closest && t.closest('input,textarea,select,[contenteditable="true"]') && !$('pl-liquid')) return;
+    if (document.documentElement.classList.contains('sd-settings-open') && window.sdpdfCloseSettings) { window.sdpdfCloseSettings(); e.preventDefault(); return; }
+    if (closeSomething()) e.preventDefault();
+  });
+
   let ignorePop = false;
   window.addEventListener('popstate', () => {
     if (ignorePop) { ignorePop = false; return; }

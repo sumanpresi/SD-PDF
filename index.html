@@ -2906,7 +2906,11 @@
         const newSize = compressedBytes.byteLength;
         const baseName = doc.name.replace(/\.pdf$/i, '');
         if (origSize && newSize >= origSize) {
-          showToast(`Already optimized (${formatBytes(origSize)} → ${formatBytes(newSize)}). Try Medium or High raster mode.`, 'error');
+          // Say what actually happened: a raster mode can make a text-only PDF bigger, not smaller.
+          const tip = level === 'lossless' ? ' Try Medium or High (turns pages into images).'
+            : (level === 'med' ? ' This PDF is mostly text, so turning pages into images would make it bigger. Try High, or keep the original.'
+            : ' This PDF is mostly text, so turning pages into images would make it bigger — the original is already the smallest.');
+          showToast(`Already as small as it gets (${formatBytes(origSize)}; ${level === 'lossless' ? 'optimized' : 'image version'} would be ${formatBytes(newSize)}).${tip}`, 'info');
           return;
         }
         doc.sizeLabel = formatBytes(newSize);
