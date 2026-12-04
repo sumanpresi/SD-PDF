@@ -1,5 +1,7 @@
 /* SD-PDF selection menu — right-click selected words or lines (or long-press on touch) for:
  *   Copy · Highlight (5 colours) · Underline · Strikethrough · Add comment · Add link · Search the web
+ * Comments and links open in a panel docked beside the page (bottom sheet on phones). Links can go
+ * to the web or to words/pages in this PDF; page links get an automatic link back on the target.
  * Right-click an empty spot on a page: Add comment here · Select all text on this page.
  * Right-click a link you added: Open · Edit · Remove.
  * Highlights / underline / strike are stored as the same 'highlight' rectangles the Highlight tool
@@ -27,6 +29,61 @@
   #pl-ctx .cx-sw button:hover{box-shadow:0 0 0 2px #0f172a}
   #pl-ctx hr{border:0;border-top:1px solid #f1f5f9;margin:4px 2px}
   #pl-ctx .danger,#pl-ctx .danger svg{color:#e11d48}
+  .pl-side{display:none;flex-direction:column;width:20rem;flex:none;background:#fff;border-left:1px solid #e2e8f0;z-index:30;min-height:0;font:13px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
+  .pl-side.on{display:flex}
+  body.pl-cmt-open #tool-panel{display:none!important}
+  .pl-side .pc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0}
+  .pl-side .pc-t{font-weight:700;font-size:14px}
+  .pl-side .pc-sub{font-size:11px;color:#64748b;margin-top:2px}
+  .pl-side .pc-x{padding:4px;border-radius:8px;color:#64748b;background:none;border:0;cursor:pointer}
+  .pl-side .pc-x:hover{background:#f1f5f9}
+  .pl-side .pc-body{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+  .pl-side .pc-q{font-size:12px;color:#475569;background:#fffbeb;border-left:4px solid #f59e0b;border-radius:6px;padding:8px 10px;max-height:110px;overflow-y:auto}
+  .pl-side textarea{width:100%;box-sizing:border-box;padding:10px 12px;font:inherit;font-size:14px;border:1px solid #cbd5e1;border-radius:12px;outline:none;resize:vertical;min-height:90px}
+  .pl-side textarea:focus{border-color:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+  .pl-side .pc-act{display:flex;align-items:center;gap:8px}
+  .pl-side .pc-hint{flex:1;font-size:11px;color:#94a3b8}
+  .pl-side .pc-cancel{padding:7px 12px;border-radius:10px;border:1px solid #e2e8f0;background:#fff;font:600 13px system-ui;color:#334155;cursor:pointer}
+  .pl-side .pc-post{padding:7px 16px;border-radius:10px;border:0;background:#f59e0b;color:#fff;font:700 13px system-ui;cursor:pointer}
+  .pl-side .pc-post:hover{background:#d97706}
+  .pl-side .pc-lt{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#64748b;margin-top:6px}
+  .pl-side .pc-list{display:flex;flex-direction:column;gap:8px}
+  .pl-side .pc-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid #f1f5f9;border-radius:10px;background:#f8fafc}
+  .pl-side .pc-n{flex:none;width:20px;height:20px;border-radius:999px;background:#f59e0b;color:#fff;font:700 11px system-ui;display:flex;align-items:center;justify-content:center}
+  .pl-side .pc-tx{flex:1;min-width:0;font-size:12.5px;line-height:1.4;word-wrap:break-word}
+  .pl-side .pc-m{font-size:10.5px;color:#94a3b8;margin-top:3px}
+  .pl-side .pc-del{flex:none;border:0;background:none;color:#94a3b8;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+  .pl-side .pc-del:hover{color:#e11d48}
+  .pl-side .pl-seg{display:flex;background:#f1f5f9;border-radius:11px;padding:3px;gap:3px}
+  .pl-side .pl-seg button{flex:1;padding:7px 6px;border:0;border-radius:9px;background:none;font:600 12.5px system-ui;color:#475569;cursor:pointer}
+  .pl-side .pl-seg button.on{background:#fff;color:#1d4ed8;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+  .pl-side .pl-lbl{display:block;font-size:11.5px;font-weight:600;color:#475569;margin-bottom:5px}
+  .pl-side .pl-in{width:100%;box-sizing:border-box;padding:9px 11px;font:14px system-ui;border:1px solid #cbd5e1;border-radius:11px;outline:none}
+  .pl-side .pl-in:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+  .pl-side .pl-tgt{margin-top:8px;font-size:12px;color:#475569;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:8px 10px;line-height:1.45}
+  .pl-side .pl-tgt.ok{background:#f0fdf4;border:1px solid #86efac;color:#166534}
+  .pl-side .pl-tgt button{margin-left:6px;border:0;background:none;color:#2563eb;font:600 12px system-ui;cursor:pointer;text-decoration:underline}
+  .pl-side .pc-hint2{font-size:11px;color:#64748b;margin-top:6px}
+  .pl-side .pc-qb{background:#eff6ff;border-left-color:#2563eb}
+  .pl-side .pl-err{font-size:12px;color:#e11d48;min-height:0}
+  .pl-side .pl-err:empty{display:none}
+  .pl-side .pc-post.pl-blue{background:#2563eb}
+  .pl-side .pc-post.pl-blue:hover{background:#1d4ed8}
+  .annotation-layer .pl-lk-pend{position:absolute;pointer-events:none;border-radius:2px}
+  .annotation-layer .lk-src{background:rgba(37,99,235,.14);outline:1.5px dashed #2563eb}
+  .annotation-layer .lk-tgt{background:rgba(34,197,94,.18);outline:1.5px dashed #16a34a}
+  .annotation-layer .pl-link.pl-chip{height:auto;width:auto;white-space:nowrap;border:1px solid #93c5fd;background:#eff6ff;color:#1d4ed8;font:600 11px system-ui;padding:2px 8px;border-radius:999px;text-decoration:none;box-shadow:0 1px 2px rgba(15,23,42,.08);pointer-events:auto}
+  .annotation-layer .pl-link.pl-flash{animation:plflash 1.8s ease-out}
+  @keyframes plflash{0%,40%{background:rgba(250,204,21,.65);box-shadow:0 0 0 4px rgba(250,204,21,.4)}100%{background:transparent;box-shadow:none}}
+  .annotation-layer .pl-cx-pend{position:absolute;pointer-events:none}
+  .annotation-layer .pc-hlr{background:rgba(253,224,71,.38);outline:1.5px dashed #f59e0b;border-radius:2px}
+  .annotation-layer .pc-pin{width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:999px;background:#f59e0b;border:2px solid #fff;box-shadow:0 0 0 4px rgba(245,158,11,.35);animation:pcpulse 1.2s ease-in-out infinite}
+  @keyframes pcpulse{50%{box-shadow:0 0 0 9px rgba(245,158,11,.12)}}
+  @media (max-width:767px){
+    .pl-side{position:fixed;left:0;right:0;bottom:56px;width:auto;max-height:46vh;border-left:0;border-top:1px solid #e2e8f0;border-radius:18px 18px 0 0;box-shadow:0 -10px 30px rgba(15,23,42,.18)}
+    .pl-side textarea{min-height:64px}
+    body.pl-cmt-open #pdf-viewport{padding-bottom:50vh!important}
+  }
   .annotation-layer .pl-link{position:absolute;pointer-events:none;border-bottom:1.5px solid rgba(37,99,235,.55);border-radius:2px;cursor:pointer}
   body.pl-sel .annotation-layer .pl-link{pointer-events:auto}
   .annotation-layer .pl-link:hover{background:rgba(37,99,235,.12)}
@@ -153,18 +210,108 @@
     else { try { document.execCommand('copy'); done(); } catch (e) {} }
   }
 
-  function commentModal(title, quote, onSave) {
-    openModal(title, `
-      <div class="space-y-3">
-        ${quote ? `<div class="text-xs text-slate-600 bg-amber-50 border-l-4 border-amber-400 rounded px-3 py-2 max-h-24 overflow-y-auto">“${esc(quote.length > 300 ? quote.slice(0, 300) + '…' : quote)}”</div>` : ''}
-        <textarea id="pl-cx-note" rows="3" placeholder="Write a comment (saved in the PDF as a sticky note)…" class="w-full p-3 text-sm border border-slate-300 rounded-xl outline-none focus:border-amber-500"></textarea>
-        <button id="pl-cx-save" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm">Post Comment</button>
-      </div>`, () => {
-      const ta = $('pl-cx-note'); ta.focus();
-      const save = () => { const t = ta.value.trim(); if (!t) { ta.focus(); return; } closeModal(); onSave(t); };
-      $('pl-cx-save').addEventListener('click', save);
-      ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+  // ---------------------------------------------------------------- comment side panel
+  // Docked to the right of the page on wide screens (a bottom sheet on phones), so the page and
+  // the comment box are on screen together. The spot (and the selected words) are marked on the
+  // page while you type.
+  let pend = null;   // { pIdx, x, y, quote, groups }
+  function pageComments(pIdx) { return (doc().comments || []).filter(c => c.pageIndex === pIdx); }
+  function ensurePanel() {
+    let el = $('pl-cmt'); if (el) return el;
+    el = document.createElement('aside'); el.id = 'pl-cmt'; el.className = 'pl-side';
+    el.innerHTML = `
+      <div class="pc-head"><div><div class="pc-t">Add comment</div><div class="pc-sub" id="pl-cmt-sub"></div></div>
+        <button class="pc-x" id="pl-cmt-x" title="Close (Esc)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div class="pc-body">
+        <div class="pc-q" id="pl-cmt-q"></div>
+        <textarea id="pl-cmt-ta" rows="4" placeholder="Write a comment… (saved in the PDF as a sticky note)"></textarea>
+        <div class="pc-act"><span class="pc-hint">${mac ? '⌘' : 'Ctrl'}+Enter to post</span><button class="pc-cancel" id="pl-cmt-cancel">Cancel</button><button class="pc-post" id="pl-cmt-post">Post</button></div>
+        <div class="pc-lt" id="pl-cmt-lt"></div>
+        <div class="pc-list" id="pl-cmt-list"></div>
+      </div>`;
+    const tp = $('tool-panel'), host = (tp && tp.parentElement) || $('view-reader') || document.body;
+    if (tp) tp.after(el); else host.appendChild(el);
+    $('pl-cmt-x').onclick = closePanel; $('pl-cmt-cancel').onclick = closePanel;
+    $('pl-cmt-post').onclick = postPending;
+    $('pl-cmt-ta').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); postPending(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closePanel(); }
     });
+    return el;
+  }
+  function renderPanelList() {
+    if (!pend) return;
+    const list = pageComments(pend.pIdx);
+    $('pl-cmt-lt').textContent = list.length ? `Comments on page ${pend.pIdx + 1} (${list.length})` : '';
+    $('pl-cmt-list').innerHTML = list.map((c, i) => `<div class="pc-item" data-cid="${esc(c.id)}"><span class="pc-n">${i + 1}</span><div class="pc-tx"><div>${esc(c.text).replace(/\n/g, '<br>')}</div><div class="pc-m">${esc(c.author || 'You')} · ${esc(c.time || '')}</div></div><button class="pc-del" data-del="${esc(c.id)}" title="Delete comment">×</button></div>`).join('');
+    $('pl-cmt-list').querySelectorAll('[data-del]').forEach(b => b.onclick = (e) => {
+      e.stopPropagation(); const d = doc(); d.comments = (d.comments || []).filter(c => c.id !== b.dataset.del); commit(); renderPanelList();
+      try { if (state.leftDrawer === 'comments') renderLeftDrawer(); } catch (er) {}
+    });
+  }
+  function paintPending() {
+    document.querySelectorAll('.pl-cx-pend').forEach(n => n.remove());
+    if (!pend) return;
+    const draw = (pIdx, cls, css) => {
+      const layer = document.querySelector(`#pdf-page-wrap-${pIdx} .pdf-page-card > .annotation-layer`); if (!layer) return null;
+      const n = document.createElement('div'); n.className = 'pl-cx-pend ' + cls; n.style.cssText = css; layer.appendChild(n); return n;
+    };
+    if (pend.groups) pend.groups.forEach((g, pIdx) => g.rects.forEach(r => draw(pIdx, 'pc-hlr', `left:${r.x}%;top:${r.y}%;width:${r.w}%;height:${r.h}%`)));
+    draw(pend.pIdx, 'pc-pin', `left:${pend.x}%;top:${pend.y}%`);
+  }
+  function openPanel(p) {
+    if (lnk) closeLinkPanel();
+    pend = p;
+    const el = ensurePanel();
+    $('pl-cmt-sub').textContent = `Page ${p.pIdx + 1}` + (p.quote ? ' · on selected text' : '');
+    const q = $('pl-cmt-q');
+    if (p.quote) { q.style.display = ''; q.textContent = '“' + (p.quote.length > 300 ? p.quote.slice(0, 300) + '…' : p.quote) + '”'; } else q.style.display = 'none';
+    const ta = $('pl-cmt-ta'); ta.value = '';
+    document.body.classList.add('pl-cmt-open');
+    el.classList.add('on');
+    renderPanelList(); paintPending();
+    // keep the commented spot visible (above the bottom sheet on phones)
+    requestAnimationFrame(() => {
+      const pin = document.querySelector('.pl-cx-pend.pc-pin'), vp = $('pdf-viewport');
+      if (pin && vp) {
+        const pr = pin.getBoundingClientRect(), vr = vp.getBoundingClientRect();
+        const bottom = innerWidth < 768 ? Math.min(vr.bottom, el.getBoundingClientRect().top) : vr.bottom;
+        if (pr.top < vr.top + 20 || pr.bottom > bottom - 20) vp.scrollTop += pr.top - (vr.top + (bottom - vr.top) * 0.3);
+      }
+      try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); }
+    });
+  }
+  function closePanel() {
+    pend = null;
+    const el = $('pl-cmt'); if (el) el.classList.remove('on');
+    sideClosedIfNone();
+    paintPending();
+  }
+  function postPending() {
+    if (!pend) return;
+    const ta = $('pl-cmt-ta'), note = ta.value.trim();
+    if (!note) { ta.focus(); return; }
+    const p = pend, d = doc();
+    let text = note;
+    if (p.groups) {
+      // light highlight on the commented words, like Acrobat
+      const group = uidOf('hl');
+      p.groups.forEach((g, pIdx) => {
+        const page = d.pages[pIdx]; if (!page) return;
+        page.annotations = page.annotations || [];
+        g.rects.forEach(r => page.annotations.push({ id: uidOf(group), group, type: 'highlight', x: r.x, y: r.y, w: r.w, h: r.h, color: HL[0][1] }));
+      });
+      const short = p.quote.length > 90 ? p.quote.slice(0, 90) + '…' : p.quote;
+      text = `${note}\n\n“${short}”`;
+      clearSel();
+    }
+    pend = null; paintPending();
+    pushComment(p.pIdx, p.x, p.y, text);
+    // stay open on the same page so the next comment can be typed straight away
+    pend = { pIdx: p.pIdx, x: p.x, y: Math.min(95, p.y + 3.5), quote: '', groups: null, posted: true };   // a second note goes just below
+    $('pl-cmt-sub').textContent = `Page ${p.pIdx + 1}`;
+    $('pl-cmt-q').style.display = 'none'; ta.value = '';
+    renderPanelList();
   }
   function pushComment(pIdx, x, y, text) {
     const d = doc();
@@ -175,21 +322,10 @@
     showToast('Comment added', 'success');
   }
   function commentOnSelection(info) {
-    const quote = info.text.replace(/\s+/g, ' ');
-    commentModal('Comment on selected text', quote, (note) => {
-      // light highlight on the words + a sticky note at the end of the first line, like Acrobat
-      const d = doc(), group = uidOf('hl');
-      let first = null;
-      info.groups.forEach((g, pIdx) => {
-        const page = d.pages[pIdx]; if (!page) return;
-        page.annotations = page.annotations || [];
-        g.rects.forEach(r => page.annotations.push({ id: uidOf(group), group, type: 'highlight', x: r.x, y: r.y, w: r.w, h: r.h, color: HL[0][1] }));
-        if (!first && g.rects.length) first = { pIdx, r: g.rects[0] };
-      });
-      clearSel();
-      const short = quote.length > 90 ? quote.slice(0, 90) + '…' : quote;
-      if (first) pushComment(first.pIdx, first.r.x + first.r.w + 0.6, first.r.y - 1.5, `${note}\n\n“${short}”`);
-    });
+    let first = null;
+    info.groups.forEach((g, pIdx) => { if (!first && g.rects.length) first = { pIdx, r: g.rects[0] }; });
+    if (!first) return;
+    openPanel({ pIdx: first.pIdx, x: first.r.x + first.r.w + 0.6, y: first.r.y - 1.5, quote: info.text.replace(/\s+/g, ' '), groups: info.groups });
   }
 
   function normUrl(v) {
@@ -200,52 +336,216 @@
     if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(v)) return 'https://' + v;
     return '';
   }
-  function linkModal(title, current, onSave) {
-    const shown = current && current.startsWith('page:') ? current.slice(5) : (current || '');
-    openModal(title, `
-      <div class="space-y-3">
-        <label class="block text-xs font-semibold text-slate-600">Web address, email, or a page number in this PDF</label>
-        <input id="pl-cx-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" value="${esc(shown)}" placeholder="https://example.com  ·  name@mail.com  ·  5" class="w-full p-3 text-sm border border-slate-300 rounded-xl outline-none focus:border-blue-500">
-        <div id="pl-cx-err" class="hidden text-xs text-rose-600">That doesn't look like a web address, email or page number.</div>
-        <button id="pl-cx-link" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm">Save Link</button>
-      </div>`, () => {
-      const inp = $('pl-cx-url'); inp.focus(); inp.select();
-      const save = () => {
-        const u = normUrl(inp.value);
-        const n = u.startsWith('page:') ? +u.slice(5) : 0;
-        if (!u || (n && (n < 1 || n > doc().pages.length))) { $('pl-cx-err').classList.remove('hidden'); inp.focus(); return; }
-        closeModal(); onSave(u);
-      };
-      $('pl-cx-link').addEventListener('click', save);
-      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  // ---------------------------------------------------------------- link side panel
+  // Web / email links, or a link to another page of this PDF. For a page link you can type the
+  // page number or simply scroll there and select the words to jump to; a link back to where you
+  // started is added on the target automatically (on the selected words, or as a small
+  // "Back to p.N" tag at the top of the target page).
+  let lnk = null;    // { src: {groups, quote, pIdx}, mode, target, edit }
+  function sideOpen() { document.body.classList.add('pl-cmt-open'); }
+  function sideClosedIfNone() { if (!pend && !lnk) document.body.classList.remove('pl-cmt-open'); }
+  function ensureLinkPanel() {
+    let el = $('pl-lnk'); if (el) return el;
+    el = document.createElement('aside'); el.id = 'pl-lnk'; el.className = 'pl-side';
+    el.innerHTML = `
+      <div class="pc-head"><div><div class="pc-t" id="pl-lnk-t">Add link</div><div class="pc-sub" id="pl-lnk-sub"></div></div>
+        <button class="pc-x" id="pl-lnk-x" title="Close (Esc)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div class="pc-body">
+        <div class="pc-q pc-qb" id="pl-lnk-q"></div>
+        <div class="pl-seg" id="pl-lnk-seg"><button data-m="web">Web or email</button><button data-m="page">Page in this PDF</button></div>
+        <div data-pane="web">
+          <label class="pl-lbl" for="pl-lnk-url">Web address or email</label>
+          <input id="pl-lnk-url" class="pl-in" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com  or  name@mail.com">
+        </div>
+        <div data-pane="page">
+          <label class="pl-lbl" for="pl-lnk-pg">Go to page</label>
+          <input id="pl-lnk-pg" class="pl-in" type="number" min="1" placeholder="Page number">
+          <div class="pl-tgt" id="pl-lnk-tgt"></div>
+          <div class="pc-hint2">A link back to this spot is added on the target page automatically.</div>
+        </div>
+        <div class="pl-err" id="pl-lnk-err"></div>
+        <div class="pc-act"><span class="pc-hint">Enter to save</span><button class="pc-cancel" id="pl-lnk-cancel">Cancel</button><button class="pc-post pl-blue" id="pl-lnk-save">Save link</button></div>
+      </div>`;
+    const tp = $('tool-panel');
+    if (tp) tp.after(el); else ($('view-reader') || document.body).appendChild(el);
+    $('pl-lnk-x').onclick = closeLinkPanel; $('pl-lnk-cancel').onclick = closeLinkPanel;
+    $('pl-lnk-save').onclick = saveLink;
+    el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => setLinkMode(b.dataset.m));
+    ['pl-lnk-url', 'pl-lnk-pg'].forEach(id => $(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); saveLink(); } else if (e.key === 'Escape') { e.preventDefault(); closeLinkPanel(); }
+    }));
+    $('pl-lnk-pg').addEventListener('input', () => {
+      if (lnk && lnk.target && +$('pl-lnk-pg').value !== lnk.target.pIdx + 1) { lnk.target = null; showTarget(); paintLinkPending(); }
+      $('pl-lnk-err').textContent = '';
     });
+    $('pl-lnk-url').addEventListener('input', () => { $('pl-lnk-err').textContent = ''; });
+    return el;
+  }
+  function setLinkMode(m) {
+    if (!lnk) return;
+    lnk.mode = m;
+    const el = $('pl-lnk');
+    el.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+    el.querySelectorAll('[data-pane]').forEach(p => { p.style.display = p.dataset.pane === m ? '' : 'none'; });
+    $('pl-lnk-err').textContent = '';
+    const inp = m === 'web' ? $('pl-lnk-url') : $('pl-lnk-pg');
+    setTimeout(() => { try { inp.focus({ preventScroll: true }); } catch (e) {} }, 0);
+    paintLinkPending();
+  }
+  function showTarget() {
+    const t = $('pl-lnk-tgt'); if (!t || !lnk) return;
+    if (lnk.target) {
+      t.className = 'pl-tgt ok';
+      t.innerHTML = `<b>Jumps to:</b> “${esc(lnk.target.quote.slice(0, 80))}${lnk.target.quote.length > 80 ? '…' : ''}” on page ${lnk.target.pIdx + 1} <button id="pl-lnk-clr" title="Link to the top of the page instead">Clear</button>`;
+      $('pl-lnk-clr').onclick = () => { lnk.target = null; showTarget(); paintLinkPending(); };
+    } else {
+      t.className = 'pl-tgt';
+      t.innerHTML = 'Or scroll to the page you want and <b>select the words to jump to</b> — they will be used as the target.';
+    }
+  }
+  function openLinkPanel(o) {
+    closePanel();
+    lnk = { src: o.src || null, edit: o.edit || null, mode: 'web', target: null };
+    const el = ensureLinkPanel();
+    const n = doc().pages.length;
+    $('pl-lnk-pg').max = n; $('pl-lnk-pg').value = '';
+    $('pl-lnk-url').value = ''; $('pl-lnk-err').textContent = '';
+    $('pl-lnk-t').textContent = o.edit ? 'Edit link' : 'Add link';
+    const q = $('pl-lnk-q');
+    if (lnk.src && lnk.src.quote) { q.style.display = ''; q.textContent = '“' + lnk.src.quote.slice(0, 200) + (lnk.src.quote.length > 200 ? '…' : '') + '”'; } else q.style.display = 'none';
+    $('pl-lnk-sub').textContent = lnk.src ? `From page ${lnk.src.pIdx + 1}` : '';
+    $('pl-lnk-seg').style.display = o.edit ? 'none' : '';
+    let mode = 'web';
+    if (o.edit) { $('pl-lnk-url').value = o.edit.url.replace(/^mailto:/, ''); }
+    else if (lnk.src) {
+      const t = lnk.src.quote.trim(), u = normUrl(t);
+      if (u && !u.startsWith('page:')) $('pl-lnk-url').value = t;          // the words are a web address / email
+      else if (/^(p\.?|page)\s*\d+$/i.test(t) || /^\d+$/.test(t)) { mode = 'page'; $('pl-lnk-pg').value = t.replace(/\D/g, ''); }   // "page 5"
+    }
+    showTarget();
+    clearSel();                                    // the source words are kept; a new selection now picks the target
+    sideOpen(); el.classList.add('on');
+    setLinkMode(mode);
+  }
+  function closeLinkPanel() {
+    lnk = null;
+    const el = $('pl-lnk'); if (el) el.classList.remove('on');
+    sideClosedIfNone(); paintLinkPending();
+  }
+  function paintLinkPending() {
+    document.querySelectorAll('.pl-lk-pend').forEach(n => n.remove());
+    if (!lnk) return;
+    const draw = (groups, cls) => groups.forEach((g, pIdx) => {
+      const layer = document.querySelector(`#pdf-page-wrap-${pIdx} .pdf-page-card > .annotation-layer`); if (!layer) return;
+      g.rects.forEach(r => { const n = document.createElement('div'); n.className = 'pl-lk-pend ' + cls; n.style.cssText = `left:${r.x}%;top:${r.y}%;width:${r.w}%;height:${r.h}%`; layer.appendChild(n); });
+    });
+    if (lnk.src) draw(lnk.src.groups, 'lk-src');
+    if (lnk.target && lnk.mode === 'page') draw(lnk.target.groups, 'lk-tgt');
+  }
+  // While the link panel is open, selecting words anywhere in the PDF picks them as the target.
+  let lsTmr = 0;
+  document.addEventListener('selectionchange', () => {
+    if (!lnk || lnk.edit) return;
+    clearTimeout(lsTmr);
+    lsTmr = setTimeout(() => {
+      if (!lnk) return;
+      const info = selectionInfo(); if (!info) return;
+      let first = null; info.groups.forEach((g, pIdx) => { if (first == null && g.rects.length) first = pIdx; });
+      if (first == null) return;
+      const only = new Map([[first, info.groups.get(first)]]);
+      lnk.target = { pIdx: first, groups: only, quote: info.text.replace(/\s+/g, ' ') };
+      if (lnk.mode !== 'page') setLinkMode('page');
+      $('pl-lnk-pg').value = first + 1;
+      showTarget(); paintLinkPending();
+    }, 300);
+  });
+  function addLinkRects(groups, base) {
+    const d = doc();
+    groups.forEach((g, pIdx) => {
+      const page = d.pages[pIdx]; if (!page) return;
+      page.annotations = page.annotations || [];
+      g.rects.forEach(r => page.annotations.push({ id: uidOf(base.group), type: 'link', x: r.x, y: r.y, w: r.w, h: r.h, ...base }));
+    });
+  }
+  function firstRect(groups) { let out = null; groups.forEach((g, pIdx) => { if (!out && g.rects.length) out = { pIdx, r: g.rects[0] }; }); return out; }
+  function saveLink() {
+    if (!lnk) return;
+    const err = (m, id) => { $('pl-lnk-err').textContent = m; if (id) $(id).focus(); };
+    const d = doc(), N = d.pages.length;
+    if (lnk.edit) {
+      const u = normUrl($('pl-lnk-url').value);
+      if (!u || u.startsWith('page:')) return err('Enter a web address (e.g. gsi.gov.in) or an email.', 'pl-lnk-url');
+      linkParts(lnk.edit).forEach(({ x }) => { x.url = u; });
+      closeLinkPanel(); commit(); showToast('Link updated', 'success'); return;
+    }
+    if (!lnk.src) return closeLinkPanel();
+    if (lnk.mode === 'web') {
+      const u = normUrl($('pl-lnk-url').value);
+      if (!u || u.startsWith('page:')) return err('That doesn’t look like a web address or email. For a page of this PDF use “Page in this PDF”.', 'pl-lnk-url');
+      addLinkRects(lnk.src.groups, { group: uidOf('ln'), url: u });
+      closeLinkPanel(); commit(); showToast('Link added', 'success'); return;
+    }
+    const n = lnk.target ? lnk.target.pIdx + 1 : parseInt($('pl-lnk-pg').value, 10);
+    if (!n || n < 1 || n > N) return err(`Enter a page number from 1 to ${N}, or select the words to jump to.`, 'pl-lnk-pg');
+    const sp = lnk.src.pIdx, sFirst = firstRect(lnk.src.groups);
+    const srcGroup = uidOf('ln'), backGroup = uidOf('lb');
+    const tgtY = lnk.target ? Math.min(...[...lnk.target.groups.values()][0].rects.map(r => r.y)) : 0;
+    addLinkRects(lnk.src.groups, { group: srcGroup, url: 'page:' + n, dest: { p: n - 1, y: tgtY }, pair: backGroup });
+    const backBase = { group: backGroup, url: 'page:' + (sp + 1), dest: { p: sp, y: sFirst ? sFirst.r.y : 0 }, pair: srcGroup, back: true, from: lnk.src.quote.slice(0, 60) };
+    if (lnk.target) addLinkRects(lnk.target.groups, backBase);
+    else {
+      // no words picked on the target: put a small "Back to p.N" tag in the top-right corner
+      const page = d.pages[n - 1]; page.annotations = page.annotations || [];
+      const k = page.annotations.filter(a => a.type === 'link' && a.chip).length;
+      page.annotations.push({ id: uidOf(backGroup), type: 'link', chip: true, x: 76, y: 1.2 + k * 3.4, w: 22, h: 2.8, ...backBase });
+    }
+    closeLinkPanel(); commit();
+    showToast(`Linked to page ${n} · link back added there`, 'success');
   }
   function linkOnSelection(info) {
-    const guess = normUrl(info.text.trim()) && !/^\d+$/.test(info.text.trim()) ? info.text.trim() : '';
-    linkModal('Add link to selected text', guess, (url) => {
-      const d = doc(), group = uidOf('ln');
-      info.groups.forEach((g, pIdx) => {
-        const page = d.pages[pIdx]; if (!page) return;
-        page.annotations = page.annotations || [];
-        g.rects.forEach(r => page.annotations.push({ id: uidOf(group), group, type: 'link', x: r.x, y: r.y, w: r.w, h: r.h, url }));
-      });
-      clearSel(); commit();
-      showToast('Link added', 'success');
-    });
+    const f = firstRect(info.groups); if (!f) return;
+    openLinkPanel({ src: { groups: info.groups, quote: info.text.replace(/\s+/g, ' '), pIdx: f.pIdx } });
   }
-  function linkParts(a) { const d = doc(); return d.pages.flatMap((p, pIdx) => (p.annotations || []).filter(x => x.type === 'link' && (x.id === a.id || (a.group && x.group === a.group))).map(x => ({ x, p }))); }
-  function openLink(url) {
+  function allLinks() { const d = doc(); return d.pages.flatMap((p) => (p.annotations || []).filter(x => x.type === 'link').map(x => ({ x, p }))); }
+  function linkParts(a) { return allLinks().filter(({ x }) => x.id === a.id || (a.group && x.group === a.group)); }
+  function removeLink(a) {
+    const parts = allLinks().filter(({ x }) => x.id === a.id || (a.group && (x.group === a.group || x.pair === a.group)) || (a.pair && x.group === a.pair));
+    parts.forEach(({ x, p }) => { p.annotations = p.annotations.filter(y => y !== x); });
+    commit(); showToast(a.pair ? 'Link and its link back removed' : 'Link removed');
+  }
+  function goToDest(p, y) {
+    const d = doc(); p = Math.max(0, Math.min(d.pages.length - 1, p));
+    state.currentPage = p;
+    const wrap = $(`pdf-page-wrap-${p}`), vp = $('pdf-viewport');
+    const card = wrap && wrap.querySelector('.pdf-page-card');
+    if (card && vp) {
+      const cr = card.getBoundingClientRect(), vr = vp.getBoundingClientRect();
+      vp.scrollTo({ top: vp.scrollTop + cr.top - vr.top + cr.height * (y || 0) / 100 - 70, behavior: 'smooth' });
+    } else if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try { renderReaderHeader(); } catch (e) {}
+  }
+  function flashGroup(g) {
+    if (!g) return;
+    setTimeout(() => {
+      document.querySelectorAll(`.pl-link[data-group="${CSS.escape(g)}"]`).forEach(n => { n.classList.remove('pl-flash'); void n.offsetWidth; n.classList.add('pl-flash'); setTimeout(() => n.classList.remove('pl-flash'), 1800); });
+    }, 450);
+  }
+  function openLink(a) {
+    const url = typeof a === 'string' ? a : a.url;
     if (url.startsWith('page:')) {
-      const i = Math.max(0, Math.min(doc().pages.length - 1, (+url.slice(5)) - 1));
-      state.currentPage = i;
-      const t = $(`pdf-page-wrap-${i}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      try { renderReaderHeader(); } catch (e) {}
+      const dst = (typeof a !== 'string' && a.dest) || { p: (+url.slice(5)) - 1, y: 0 };
+      goToDest(dst.p, dst.y);
+      if (typeof a !== 'string') flashGroup(a.pair);
       return;
     }
     if (!/^(https?|mailto|tel):/i.test(url)) return;
     window.open(url, '_blank', 'noopener,noreferrer');
   }
-  const linkLabel = (u) => u.startsWith('page:') ? 'Page ' + u.slice(5) : u.replace(/^mailto:/, '');
+  const linkLabel = (a) => {
+    const u = typeof a === 'string' ? a : a.url;
+    if (!u.startsWith('page:')) return u.replace(/^mailto:/, '');
+    return (typeof a !== 'string' && a.back ? 'Back to page ' : 'Page ') + u.slice(5);
+  };
 
   // ------------------------------------------------------------------ menu
   let menu = null;
@@ -292,7 +592,7 @@
   }
   function pageItems(pg, px, py) {
     return [
-      { icon: 'cm', label: 'Add comment here…', run: () => commentModal('Add Comment', '', (t) => pushComment(pg.pIdx, px, py, t)) },
+      { icon: 'cm', label: 'Add comment here…', run: () => openPanel({ pIdx: pg.pIdx, x: px, y: py, quote: '', groups: null }) },
       { icon: 'all', label: 'Select all text on this page', run: () => {
         const src = pg.card.querySelector('.pl-tl') || pg.card.querySelector(':scope > .relative');
         if (!src) return;
@@ -302,12 +602,14 @@
     ];
   }
   function linkItems(a) {
-    return [
-      { icon: 'open', label: 'Open ' + linkLabel(a.url).slice(0, 34), run: () => openLink(a.url) },
-      { icon: 'copy', label: 'Copy link', run: () => copyText(a.url.startsWith('page:') ? linkLabel(a.url) : a.url) },
-      { icon: 'edit', label: 'Edit link…', run: () => linkModal('Edit link', a.url, (u) => { linkParts(a).forEach(({ x }) => { x.url = u; }); commit(); showToast('Link updated', 'success'); }) },
-      { icon: 'del', label: 'Remove link', danger: true, run: () => { linkParts(a).forEach(({ x, p }) => { p.annotations = p.annotations.filter(y => y !== x); }); commit(); showToast('Link removed'); } }
-    ];
+    const isPage = a.url.startsWith('page:');
+    const items = [{ icon: 'open', label: isPage ? 'Go to ' + linkLabel(a).toLowerCase() : 'Open ' + linkLabel(a).slice(0, 34), run: () => openLink(a) }];
+    if (!isPage) {
+      items.push({ icon: 'copy', label: 'Copy link', run: () => copyText(a.url) });
+      items.push({ icon: 'edit', label: 'Edit link…', run: () => openLinkPanel({ edit: a }) });
+    }
+    items.push({ icon: 'del', label: a.pair ? 'Remove link (and its link back)' : 'Remove link', danger: true, run: () => removeLink(a) });
+    return items;
   }
   const findLink = (el) => {
     const n = el && el.closest && el.closest('.pl-link'); if (!n) return null;
@@ -351,14 +653,25 @@
       showMenu(Math.max(8, rs.left), rs.bottom + 34, selectionItems(info), info.text);   // below the phone's own copy bar
     }, 650);
   });
+  // Comment tool (speech bubble on the tools bar): tap the page -> side panel instead of the popup
+  document.addEventListener('pointerdown', (e) => {
+    if (state.cursorTool !== 'comment' || e.button > 0) return;
+    const layer = e.target.closest && e.target.closest('#pdf-pages-container .annotation-layer'); if (!layer) return;
+    if (e.target.closest('.sticky-pin,.pl-link')) return;
+    const pg = pageOf(layer); if (!pg) return;
+    e.stopPropagation(); e.preventDefault();
+    const L = layer.getBoundingClientRect();
+    openPanel({ pIdx: pg.pIdx, x: (e.clientX - L.left) / L.width * 100, y: (e.clientY - L.top) / L.height * 100, quote: '', groups: null });
+  }, true);
   // Clicking a link you added (Pointer tool)
   document.addEventListener('click', (e) => {
     const a = findLink(e.target); if (!a) return;
     if (state.cursorTool && state.cursorTool !== 'select') return;
-    e.preventDefault(); e.stopPropagation(); openLink(a.url);
+    e.preventDefault(); e.stopPropagation(); openLink(a);
   }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
-  window.addEventListener('scroll', closeMenu, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (menu) closeMenu(); else if (!(e.target.closest && e.target.closest('input,textarea,select'))) { if (pend) closePanel(); if (lnk) closeLinkPanel(); } } });
+  window.addEventListener('wheel', closeMenu, { passive: true });   // real scrolling, not layout shifts
+  window.addEventListener('touchmove', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, { passive: true });
   window.addEventListener('resize', closeMenu);
   window.addEventListener('blur', closeMenu);
 
@@ -372,15 +685,19 @@
       layer.querySelectorAll(':scope > .pl-link').forEach(n => n.remove());
       links.forEach(a => {
         const n = document.createElement('a');
-        n.className = 'pl-link'; n.dataset.id = a.id; n.title = linkLabel(a.url);
-        n.style.left = a.x + '%'; n.style.top = a.y + '%'; n.style.width = a.w + '%'; n.style.height = a.h + '%';
+        n.className = 'pl-link' + (a.chip ? ' pl-chip' : '') + (a.back ? ' pl-back' : '');
+        n.dataset.id = a.id; if (a.group) n.dataset.group = a.group;
+        n.title = linkLabel(a) + (a.from ? ` — “${a.from}”` : '');
+        n.style.left = a.x + '%'; n.style.top = a.y + '%';
+        if (a.chip) n.textContent = '↩ Back to p.' + a.url.slice(5);
+        else { n.style.width = a.w + '%'; n.style.height = a.h + '%'; }
         if (!a.url.startsWith('page:')) { n.href = a.url; n.target = '_blank'; n.rel = 'noopener noreferrer'; }
         layer.appendChild(n);
       });
     });
   }
   const prevPages = renderPages;
-  renderPages = function () { const r = prevPages.apply(this, arguments); try { paintLinks(); } catch (e) {} closeMenu(); return r; };
+  renderPages = function () { const r = prevPages.apply(this, arguments); try { paintLinks(); if (pend && !pend.posted) paintPending(); paintLinkPending(); } catch (e) {} closeMenu(); return r; };
 
   // ------------------------------------------------------------------ save links into the PDF
   const isLink = (a) => a.type === 'link';
@@ -392,16 +709,26 @@
     const bytes = await prevBuild.call(this, stripped, options);
     const lib = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
     const pages = lib.getPages(), ctx = lib.context, N = PDFLib.PDFName;
+    const font = d.pages.some(p => (p.annotations || []).some(a => isLink(a) && a.chip)) ? await lib.embedFont(PDFLib.StandardFonts.Helvetica) : null;
     d.pages.forEach((p, i) => {
       const pg = pages[i]; if (!pg) return;
       const { width: pw, height: ph } = pg.getSize();
       const refs = [];
       (p.annotations || []).filter(isLink).forEach(a => {
-        const rect = [a.x / 100 * pw, ph - (a.y + a.h) / 100 * ph, (a.x + a.w) / 100 * pw, ph - a.y / 100 * ph];
+        let rect = [a.x / 100 * pw, ph - (a.y + a.h) / 100 * ph, (a.x + a.w) / 100 * pw, ph - a.y / 100 * ph];
+        if (a.chip && font) {
+          const label = '< Back to p.' + a.url.slice(5), size = Math.max(6, a.h / 100 * ph * 0.5);
+          const w = font.widthOfTextAtSize(label, size) + size * 1.2, h = size * 1.7;
+          const x = Math.min(pw - w - 6, a.x / 100 * pw), top = ph - a.y / 100 * ph;
+          pg.drawRectangle({ x, y: top - h, width: w, height: h, color: PDFLib.rgb(0.94, 0.96, 1), borderColor: PDFLib.rgb(0.15, 0.39, 0.92), borderWidth: 0.6 });
+          pg.drawText(label, { x: x + size * 0.6, y: top - h + size * 0.5, size, font, color: PDFLib.rgb(0.11, 0.31, 0.85) });
+          rect = [x, top - h, x + w, top];
+        }
         let action;
         if (a.url.startsWith('page:')) {
-          const t = pages[Math.max(0, Math.min(pages.length - 1, (+a.url.slice(5)) - 1))];
-          action = ctx.obj({ S: N.of('GoTo'), D: [t.ref, N.of('Fit')] });
+          const ti = Math.max(0, Math.min(pages.length - 1, a.dest ? a.dest.p : (+a.url.slice(5)) - 1)), t = pages[ti];
+          const tph = t.getSize().height, topY = Math.min(tph, tph - ((a.dest && a.dest.y) || 0) / 100 * tph + 12);
+          action = ctx.obj({ S: N.of('GoTo'), D: ctx.obj([t.ref, N.of('XYZ'), PDFLib.PDFNull, PDFLib.PDFNumber.of(topY), PDFLib.PDFNull]) });
         } else action = ctx.obj({ S: N.of('URI'), URI: PDFLib.PDFString.of(a.url) });
         refs.push(ctx.register(ctx.obj({ Type: N.of('Annot'), Subtype: N.of('Link'), Rect: rect, Border: [0, 0, 0], A: action })));
       });
@@ -414,5 +741,7 @@
   };
 
   try { paintLinks(); } catch (e) {}
-  window.sdpdfSelMenu = { close: closeMenu };
+  // close the panel when switching documents
+  try { const prevHdr = renderReaderHeader; let lastDoc = null; renderReaderHeader = function () { const r = prevHdr.apply(this, arguments); try { const id = state.activeDocId; if (lastDoc && id !== lastDoc) { closePanel(); closeLinkPanel(); } lastDoc = id; } catch (e) {} return r; }; } catch (e) {}
+  window.sdpdfSelMenu = { close: closeMenu, comment: openPanel, closeComment: closePanel, link: openLinkPanel, closeLink: closeLinkPanel };
 })();
