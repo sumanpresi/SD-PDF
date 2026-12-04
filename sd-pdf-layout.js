@@ -61,6 +61,7 @@
   function effectiveQt() {
     const p = root.dataset.quickTools || pref('ui.quickTools', 'auto');
     if (p === 'hidden') return 'hidden';
+    if (root.classList.contains('qt-docked')) return 'expanded';
     if (userQt) return userQt;
     if (p === 'expanded' || p === 'collapsed') return p;
     return (root.classList.contains('lay-compact') || root.classList.contains('lay-short')) ? 'collapsed' : 'expanded';
@@ -102,9 +103,52 @@
     if (save) try { localStorage.setItem(QT_POS_KEY, JSON.stringify({ x, y })); } catch (e) {}
   }
   function restoreQt() {
+    if (qtDocked()) return;
     const p = qtSavedPos(), bar = $('floating-quick-tools'); if (!p || !bar || !bar.offsetWidth) return;
-    placeQt(p.x, p.y, false);
+    // while the comment box is open the bar waits at the page's left edge, right beside the box
+    placeQt(document.body.classList.contains('pl-cmt-open') ? -1e9 : p.x, p.y, false);
   }
+
+  // Dock: put the quick tools into the left icon column (below Inspect & Strip) instead of floating
+  // over the page. Desktop / wide windows only — on phones that column is hidden, so it floats there.
+  const QT_DOCK_KEY = 'sdpdf.qtDock';
+  const wide = matchMedia('(min-width: 768px)');
+  const dockPref = () => { try { return localStorage.getItem(QT_DOCK_KEY) === '1'; } catch (e) { return false; } };
+  function qtDocked() { return root.classList.contains('qt-docked'); }
+  function railEl() { const r = document.querySelector('#view-reader > aside .left-rail-btn'); return r && r.parentElement; }
+  function applyDock() {
+    const bar = $('floating-quick-tools'), rail = railEl(); if (!bar || !rail) return;
+    const want = dockPref() && wide.matches;
+    if (want && bar.parentElement !== rail) {
+      let sep = $('qt-dock-sep');
+      if (!sep) { sep = document.createElement('div'); sep.id = 'qt-dock-sep'; }
+      rail.appendChild(sep); rail.appendChild(bar);
+      bar.style.removeProperty('left'); bar.style.removeProperty('top');
+    } else if (!want && bar.parentElement === rail) {
+      const vp = $('pdf-viewport'); vp.parentElement.insertBefore(bar, vp);
+      const sep = $('qt-dock-sep'); if (sep) sep.remove();
+    }
+    root.classList.toggle('qt-docked', want);
+    const b = $('qt-dock');
+    if (b) {
+      b.title = want ? 'Float the tools over the page' : 'Dock the tools in the left column';
+      const icon = want ? 'panel-left-open' : 'panel-left-dashed';
+      if (b.dataset.icon !== icon) { b.dataset.icon = icon; b.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4"></i>`; try { lucide.createIcons(); } catch (e) {} }
+      b.style.display = wide.matches ? '' : 'none';
+    }
+    if (!want && qtSavedPos()) requestAnimationFrame(restoreQt);
+    window.dispatchEvent(new Event('resize'));   // the pen-colour bar re-places itself next to the tools
+  }
+  function ensureDockBtn() {
+    const bar = $('floating-quick-tools'); if (!bar || $('qt-dock')) return;
+    const b = document.createElement('button');
+    b.id = 'qt-dock'; b.type = 'button';
+    b.className = 'p-2 rounded-xl text-slate-500 hover:bg-slate-100 transition';
+    b.addEventListener('click', (e) => { e.stopPropagation(); try { localStorage.setItem(QT_DOCK_KEY, dockPref() ? '0' : '1'); } catch (er) {} applyDock(); });
+    bar.appendChild(b);
+  }
+  try { wide.addEventListener('change', applyDock); } catch (e) {}
+  window.sdpdfQtDock = (on) => { try { localStorage.setItem(QT_DOCK_KEY, on ? '1' : '0'); } catch (e) {} applyDock(); };
   function resetQt() {
     const bar = $('floating-quick-tools'); if (!bar) return;
     bar.style.removeProperty('left'); bar.style.removeProperty('top');
@@ -122,6 +166,7 @@
     let d = null, lastTap = 0;
     g.addEventListener('pointerdown', e => {
       if (e.button > 0) return;
+      if (qtDocked()) return;
       e.preventDefault(); e.stopPropagation();
       const now = Date.now(); if (now - lastTap < 320) { lastTap = 0; resetQt(); return; } lastTap = now;
       const host = bar.offsetParent || bar.parentElement, hr = host.getBoundingClientRect(), br = bar.getBoundingClientRect();
@@ -154,6 +199,7 @@
   function applyQuickTools() {
     const t = ensureQtToggle();
     ensureQtGrip();
+    ensureDockBtn(); applyDock();
     const q = effectiveQt();
     root.dataset.qt = q;
     markActiveTool();
@@ -420,6 +466,11 @@
   #floating-quick-tools.qt-dragging{transition:none!important;cursor:grabbing;box-shadow:0 12px 28px rgba(15,23,42,.22)}
   #floating-quick-tools.qt-dragging #qt-grip{cursor:grabbing;color:#2563eb}
   html[data-qt="hidden"] #floating-quick-tools{display:none!important}
+  /* Docked in the left icon column */
+  html.qt-docked #floating-quick-tools{position:static!important;left:auto!important;top:auto!important;transform:none!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;padding:0!important;max-height:none!important;overflow:visible!important;align-items:center}
+  html.qt-docked #floating-quick-tools #qt-grip,html.qt-docked #floating-quick-tools #qt-toggle{display:none!important}
+  html.qt-docked #view-reader > aside:has(.left-rail-btn){overflow-y:auto;scrollbar-width:none}
+  #qt-dock-sep{width:24px;height:1px;background:#e2e8f0;margin:4px 0;flex:none}
   #floating-quick-tools{max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
   #floating-quick-tools::-webkit-scrollbar{display:none}
   html.lay-compact #floating-quick-tools{top:10px;left:8px}
