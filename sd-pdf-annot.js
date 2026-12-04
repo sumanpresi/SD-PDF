@@ -563,7 +563,7 @@
       for (const a of (p.annotations || [])) {
         if (a.type === 'highlight') {
           const c = parseColor(a.color || 'rgba(253,224,71,0.45)');
-          pg.drawRectangle({ x: a.x / 100 * pw, y: ph - (a.y + a.h) / 100 * ph, width: a.w / 100 * pw, height: a.h / 100 * ph, color: PDFLib.rgb(c.r, c.g, c.b), opacity: Math.min(0.6, Math.max(0.3, c.a)), blendMode: PDFLib.BlendMode && PDFLib.BlendMode.Multiply });
+          pg.drawRectangle({ x: a.x / 100 * pw, y: ph - (a.y + a.h) / 100 * ph, width: a.w / 100 * pw, height: a.h / 100 * ph, color: PDFLib.rgb(c.r, c.g, c.b), opacity: a.mark ? Math.min(1, c.a) : Math.min(0.6, Math.max(0.3, c.a)), blendMode: PDFLib.BlendMode && PDFLib.BlendMode.Multiply });
         } else if (a.type === 'stroke' && a.points && a.points.length) {
           const c = parseColor(a.color || '#E1251B');
           const pts = a.points.length === 1 ? [a.points[0], { x: a.points[0].x + 0.01, y: a.points[0].y }] : a.points;
