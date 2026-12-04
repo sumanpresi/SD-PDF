@@ -34,7 +34,7 @@
   body.pl-lnk-open #tool-panel{display:none!important}
   .pl-side.pl-left{border-left:0;border-right:1px solid #e2e8f0}
   @media (min-width:768px){
-    body.pl-cmt-open #left-drawer{display:none!important}
+    body.pl-cmt-open #left-drawer,body.pl-cmt-open #tool-panel{display:none!important}   /* give the page the room */
     body.pl-cmt-open #floating-quick-tools{left:calc(4rem + 20rem + 10px)!important}   /* keep the tools beside the box (unless you moved them) */
   }
   .pl-side .pc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0}
