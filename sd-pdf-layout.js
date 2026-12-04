@@ -81,8 +81,67 @@
     let cur = 'select'; try { cur = state.cursorTool; } catch (e) {}
     document.querySelectorAll('#floating-quick-tools .quick-tool-btn').forEach(b => b.classList.toggle('qt-active', b.dataset.cursor === cur));
   }
+  // Grip at the top of the quick-tools bar: drag it to move the bar anywhere over the page.
+  // Position is kept (px from the reader's top-left) and clamped back on screen on resize.
+  // Double-click / double-tap the grip to put the bar back in its default place.
+  const QT_POS_KEY = 'sdpdf.qtPos';
+  function qtSavedPos() { try { const v = JSON.parse(localStorage.getItem(QT_POS_KEY) || 'null'); return v && isFinite(v.x) && isFinite(v.y) ? v : null; } catch (e) { return null; } }
+  function placeQt(x, y, save) {
+    const bar = $('floating-quick-tools'); if (!bar) return;
+    const host = bar.offsetParent || bar.parentElement; if (!host) return;
+    const maxX = Math.max(0, host.clientWidth - bar.offsetWidth - 4), maxY = Math.max(0, host.clientHeight - bar.offsetHeight - 4);
+    x = Math.round(Math.min(Math.max(4, x), maxX)); y = Math.round(Math.min(Math.max(4, y), maxY));
+    bar.style.setProperty('left', x + 'px', 'important');
+    bar.style.setProperty('top', y + 'px', 'important');
+    if (save) try { localStorage.setItem(QT_POS_KEY, JSON.stringify({ x, y })); } catch (e) {}
+  }
+  function restoreQt() {
+    const p = qtSavedPos(), bar = $('floating-quick-tools'); if (!p || !bar || !bar.offsetWidth) return;
+    placeQt(p.x, p.y, false);
+  }
+  function resetQt() {
+    const bar = $('floating-quick-tools'); if (!bar) return;
+    bar.style.removeProperty('left'); bar.style.removeProperty('top');
+    try { localStorage.removeItem(QT_POS_KEY); } catch (e) {}
+    window.dispatchEvent(new Event('resize'));
+  }
+  function ensureQtGrip() {
+    const bar = $('floating-quick-tools'); if (!bar) return;
+    if ($('qt-grip')) return;
+    const g = document.createElement('div');
+    g.id = 'qt-grip'; g.title = 'Drag to move the tools · double-click to reset';
+    g.setAttribute('role', 'separator'); g.setAttribute('aria-label', 'Move tools');
+    g.innerHTML = '<svg viewBox="0 0 24 10" width="22" height="10" fill="currentColor"><circle cx="6" cy="3" r="1.6"/><circle cx="12" cy="3" r="1.6"/><circle cx="18" cy="3" r="1.6"/><circle cx="6" cy="8" r="1.6"/><circle cx="12" cy="8" r="1.6"/><circle cx="18" cy="8" r="1.6"/></svg>';
+    bar.insertBefore(g, bar.firstChild);
+    let d = null, lastTap = 0;
+    g.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const now = Date.now(); if (now - lastTap < 320) { lastTap = 0; resetQt(); return; } lastTap = now;
+      const host = bar.offsetParent || bar.parentElement, hr = host.getBoundingClientRect(), br = bar.getBoundingClientRect();
+      d = { id: e.pointerId, dx: e.clientX - br.left, dy: e.clientY - br.top, hx: hr.left, hy: hr.top, moved: false, sx: e.clientX, sy: e.clientY };
+      try { g.setPointerCapture(e.pointerId); } catch (er) {}
+    });
+    g.addEventListener('pointermove', e => {
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
+      if (!d.moved) { d.moved = true; bar.classList.add('qt-dragging'); }
+      e.preventDefault();
+      placeQt(e.clientX - d.hx - d.dx, e.clientY - d.hy - d.dy, false);
+    });
+    const end = e => {
+      if (!d || e.pointerId !== d.id) return;
+      if (d.moved) { lastTap = 0; const host = bar.offsetParent || bar.parentElement, hr = host.getBoundingClientRect(), br = bar.getBoundingClientRect(); placeQt(br.left - hr.left, br.top - hr.top, true); window.dispatchEvent(new Event('resize')); }
+      bar.classList.remove('qt-dragging'); d = null;
+    };
+    g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+    g.addEventListener('click', e => e.stopPropagation());
+  }
+  window.addEventListener('resize', () => { if (qtSavedPos()) requestAnimationFrame(restoreQt); });
+
   function applyQuickTools() {
     const t = ensureQtToggle();
+    ensureQtGrip();
     const q = effectiveQt();
     root.dataset.qt = q;
     markActiveTool();
@@ -92,6 +151,7 @@
       t.title = q === 'collapsed' ? 'Show all quick tools' : 'Fold quick tools';
       t.setAttribute('aria-expanded', q !== 'collapsed');
     }
+    if (qtSavedPos()) requestAnimationFrame(restoreQt);
   }
   try {
     const prevAll = renderAll;
@@ -342,7 +402,11 @@
   #doc-tabs-bar>div.sd-tab-dragging{opacity:.75;transform:scale(1.06);box-shadow:0 4px 14px rgba(0,0,0,.18);outline:2px solid #2563eb;z-index:5}
 
   /* Quick tools: folded state shows only the active tool + the toggle */
-  html[data-qt="collapsed"] #floating-quick-tools>:not(#qt-toggle):not(.qt-active){display:none!important}
+  html[data-qt="collapsed"] #floating-quick-tools>:not(#qt-toggle):not(#qt-grip):not(.qt-active){display:none!important}
+  #qt-grip{display:flex;align-items:center;justify-content:center;height:14px;margin:-2px 0 0;color:#94a3b8;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:8px}
+  #qt-grip:hover{color:#475569;background:#f1f5f9}
+  #floating-quick-tools.qt-dragging{transition:none!important;cursor:grabbing;box-shadow:0 12px 28px rgba(15,23,42,.22)}
+  #floating-quick-tools.qt-dragging #qt-grip{cursor:grabbing;color:#2563eb}
   html[data-qt="hidden"] #floating-quick-tools{display:none!important}
   #floating-quick-tools{max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
   #floating-quick-tools::-webkit-scrollbar{display:none}
