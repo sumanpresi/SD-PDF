@@ -1,5 +1,5 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v35';
+const VERSION = 'sdpdf-v36';
 // Libraries live at fixed, versioned addresses, so they are kept in their own cache that
 // survives app updates (otherwise every update would wipe them and break offline use).
 const LIB = 'sdpdf-lib-1';
