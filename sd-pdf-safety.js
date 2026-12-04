@@ -278,12 +278,18 @@
     }
     return b;
   }
+  // icon + label, so narrow phone headers can show just the icon (full text stays in the tooltip)
+  function setBadge(b, icon, text, cls) {
+    b.innerHTML = `<span class="ss-i">${icon}</span><span class="ss-t">${text}</span>`;
+    b.title = (icon ? icon + ' ' : '') + text;
+    b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap ' + cls;
+  }
   let saveTimer = null;
   function markSaving() {
     const b = saveBadge(); if (!b) return;
-    if (state.ephemeralMode) { b.textContent = '⚠ Not saved (RAM only)'; b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap bg-amber-100 text-amber-800'; return; }
-    b.textContent = 'Saving…'; b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap text-slate-500';
-    clearTimeout(saveTimer); saveTimer = setTimeout(() => { b.textContent = '✓ Saved'; b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap text-emerald-700'; }, 700);
+    if (state.ephemeralMode) { setBadge(b, '⚠', ' Not saved (RAM only)', 'bg-amber-100 text-amber-800'); return; }
+    setBadge(b, '⟳', ' Saving…', 'text-slate-500');
+    clearTimeout(saveTimer); saveTimer = setTimeout(() => setBadge(b, '✓', ' Saved', 'text-emerald-700'), 700);
   }
   const origPersist = persistStateNow;
   persistStateNow = async function () {
@@ -291,8 +297,8 @@
     const b = saveBadge();
     if (b && !state.ephemeralMode) {
       clearTimeout(saveTimer);
-      b.textContent = ok === false ? '⚠ Not saved' : '✓ Saved';
-      b.className = 'text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap ' + (ok === false ? 'bg-rose-100 text-rose-700' : 'text-emerald-700');
+      if (ok === false) setBadge(b, '⚠', ' Not saved', 'bg-rose-100 text-rose-700');
+      else setBadge(b, '✓', ' Saved', 'text-emerald-700');
     }
     return ok;
   };
