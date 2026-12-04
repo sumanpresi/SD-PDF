@@ -441,6 +441,9 @@
     const card = [...document.querySelectorAll('#pdf-pages-container .pdf-page-card')].find(c => { const r = c.getBoundingClientRect(); return r.bottom > vr.top && r.top < vr.bottom; });
     const cr = card ? card.getBoundingClientRect() : vr;
     const W = el.offsetWidth || 172, need = W + 20;
+    // the orange "Highlight / Draw …  Done" banner floats over the top of the page area: start below it
+    const ban = $('active-tool-banner'), br = ban && ban.offsetParent ? ban.getBoundingClientRect() : null;
+    const topY = Math.max(vr.top + 12, br && br.height ? br.bottom + 10 : 0);
     const qt = $('floating-quick-tools'), qr = qt && !document.documentElement.classList.contains('qt-docked') ? qt.getBoundingClientRect() : null;
     const rightGap = (vr.right - 16) - cr.right;                       // 16: scrollbar
     const leftStart = Math.max(vr.left, qr && qr.right < cr.left ? qr.right : vr.left);
@@ -449,11 +452,11 @@
     if (rightGap >= need) {
       el.classList.remove('strip');
       el.style.left = Math.round(cr.right + (rightGap - W) / 2) + 'px';
-      el.style.top = Math.round(vr.top + 12) + 'px';
+      el.style.top = Math.round(topY) + 'px';
     } else if (leftGap >= need) {
       el.classList.remove('strip');
       el.style.left = Math.round(leftStart + (leftGap - W) / 2) + 'px';
-      el.style.top = Math.round(Math.max(vr.top + 12, qr && qr.right >= leftStart - 1 && qr.left < leftStart ? qr.top : vr.top + 12)) + 'px';
+      el.style.top = Math.round(Math.max(topY, qr && qr.right >= leftStart - 1 && qr.left < leftStart ? qr.top : topY)) + 'px';
     } else {
       el.classList.add('strip');
       el.style.left = Math.round(vr.left + 8) + 'px';
