@@ -14,7 +14,10 @@
   function baseWidth() {
     const v = vp();
     const w = (v && v.clientWidth) || window.innerWidth;
-    const pad = w < 640 ? 24 : 64;
+    // use the page area's real side padding (it follows the window width, not the area's width,
+    // so guessing from the area width over-sized the page whenever a side panel was open)
+    let pad = w < 640 ? 24 : 64;
+    if (v) { const cs = getComputedStyle(v); const p = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0); if (p > 0) pad = p; }
     return Math.max(220, Math.min(740, w - pad));
   }
   function pageWidth() { return Math.round(baseWidth() * state.zoom); }
@@ -260,6 +263,20 @@
   // Folding / unfolding the phone or resizing the window: re-fit pages
   let resizeTimer = null;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { applyZoomLayout(); scheduleSharpen(200); }, 150); });
+  // Side panels (Tools, comment box, left drawer) change the page area without a window resize:
+  // re-fit then too. Watch the outer (border-box) width so a scrollbar appearing can't loop.
+  try {
+    let lastW = 0;
+    const ro = new ResizeObserver((entries) => {
+      const e = entries[0], w = Math.round((e.borderBoxSize && e.borderBoxSize[0] ? e.borderBoxSize[0].inlineSize : e.contentRect.width));
+      if (!w || Math.abs(w - lastW) < 3) return;
+      const first = !lastW; lastW = w;
+      if (first) return;
+      clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { applyZoomLayout(); scheduleSharpen(200); }, 120);
+    });
+    const watch = () => { const v = vp(); if (v && !v.dataset.plFitRo) { v.dataset.plFitRo = '1'; ro.observe(v, { box: 'border-box' }); } };
+    watch(); document.addEventListener('DOMContentLoaded', watch);
+  } catch (e) {}
 
   function init() {
     bind(); rewireButtons(); applyZoomLayout();
