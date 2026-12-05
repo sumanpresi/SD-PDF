@@ -130,6 +130,69 @@
   const prevQuick = typeof renderQuickTools === 'function' ? renderQuickTools : null;
   if (prevQuick) renderQuickTools = function () { const r = prevQuick.apply(this, arguments); queue(); return r; };
 
+  // ---- Selecting from empty space -------------------------------------------------------------
+  // The text layer is a set of absolutely-placed invisible words. When a mouse drag starts in a gap
+  // (beside a line, between lines, above a paragraph) the browser has to guess a caret position and
+  // picks the previous word in document order — often a label far away (e.g. a flowchart above the
+  // paragraph on a scanned slide), so the selection swallowed unrelated text. For drags that start in
+  // a gap we place the caret ourselves at the nearest word by position and follow the pointer.
+  // Drags starting on a word keep the browser's own selection (double / triple click still work).
+  const layerOf = (el) => (el && el.classList && el.classList.contains('pl-tl') && el.classList.contains('sel')) ? el : null;
+  function layerAt(x, y) {
+    for (const l of document.querySelectorAll('#pdf-pages-container .pl-tl.sel')) {
+      const r = l.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return l;
+    }
+    return null;
+  }
+  function caretAt(layer, x, y) {
+    const hit = document.elementFromPoint(x, y);
+    if (hit && hit.tagName === 'SPAN' && hit.parentElement === layer && document.caretRangeFromPoint) {
+      const cr = document.caretRangeFromPoint(x, y);
+      if (cr && cr.startContainer.nodeType === 3 && hit.contains(cr.startContainer)) return { node: cr.startContainer, off: cr.startOffset };
+    }
+    // nearest word: being on the same line matters more than horizontal distance
+    let best = null, bd = Infinity;
+    for (const s of layer.children) {
+      if (s.tagName !== 'SPAN' || !s.firstChild || !s.textContent.trim()) continue;
+      const r = s.getBoundingClientRect(); if (r.width < 1) continue;
+      const dy = y < r.top ? r.top - y : (y > r.bottom ? y - r.bottom : 0);
+      const dx = x < r.left ? r.left - x : (x > r.right ? x - r.right : 0);
+      const d = dy * 4 + dx;
+      if (d < bd) { bd = d; best = { s, r }; }
+    }
+    if (!best) return null;
+    const t = best.s.firstChild, r = best.r;
+    const atStart = y < r.top || (y <= r.bottom && x < r.left + r.width / 2);
+    return { node: t, off: atStart ? 0 : t.length };
+  }
+  let gapDrag = null;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.pointerType === 'touch' || !isSelect()) return;
+    const layer = layerOf(e.target); if (!layer) return;        // on a word -> the browser handles it
+    const c = caretAt(layer, e.clientX, e.clientY); if (!c) return;
+    e.preventDefault();
+    const sel = window.getSelection();
+    if (e.shiftKey && sel.rangeCount && !sel.isCollapsed) { sel.extend(c.node, c.off); return; }
+    sel.setBaseAndExtent(c.node, c.off, c.node, c.off);
+    gapDrag = { id: e.pointerId, a: c, layer };
+    try { layer.setPointerCapture(e.pointerId); } catch (er) {}
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!gapDrag || e.pointerId !== gapDrag.id) return;
+    const vp = document.getElementById('pdf-viewport');
+    if (vp) {                                                   // scroll while dragging near the edges
+      const vr = vp.getBoundingClientRect();
+      if (e.clientY > vr.bottom - 28) vp.scrollTop += 18; else if (e.clientY < vr.top + 28) vp.scrollTop -= 18;
+    }
+    const L = layerAt(e.clientX, e.clientY) || gapDrag.layer;
+    const f = caretAt(L, e.clientX, e.clientY); if (!f) return;
+    try { window.getSelection().setBaseAndExtent(gapDrag.a.node, gapDrag.a.off, f.node, f.off); } catch (er) {}
+  }, true);
+  const endGap = (e) => { if (gapDrag && e.pointerId === gapDrag.id) { try { gapDrag.layer.releasePointerCapture(e.pointerId); } catch (er) {} gapDrag = null; } };
+  document.addEventListener('pointerup', endGap, true);
+  document.addEventListener('pointercancel', endGap, true);
+
   queue();
   window.sdpdfTextLayerRefresh = refresh;
 })();
