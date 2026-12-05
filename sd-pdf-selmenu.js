@@ -519,22 +519,45 @@
     parts.forEach(({ x, p }) => { p.annotations = p.annotations.filter(y => y !== x); });
     commit(); showToast(a.pair ? 'Link and its link back removed' : 'Link removed');
   }
+  // Jump straight to a page link's target (a smooth scroll through a long PDF took seconds and, as pages
+  // passed on the way were drawn and grew from placeholder height, stopped pages short of the target).
+  // After the jump, keep the target pinned for a moment while pages above it finish drawing; any
+  // scroll / tap / key from you stops that at once.
+  let jumpCancel = null;
   function goToDest(p, y) {
     const d = doc(); p = Math.max(0, Math.min(d.pages.length - 1, p));
     state.currentPage = p;
     const wrap = $(`pdf-page-wrap-${p}`), vp = $('pdf-viewport');
-    const card = wrap && wrap.querySelector('.pdf-page-card');
-    if (card && vp) {
-      const cr = card.getBoundingClientRect(), vr = vp.getBoundingClientRect();
-      vp.scrollTo({ top: vp.scrollTop + cr.top - vr.top + cr.height * (y || 0) / 100 - 70, behavior: 'smooth' });
-    } else if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try { renderReaderHeader(); } catch (e) {}
+    if (!wrap || !vp) return;
+    if (jumpCancel) jumpCancel();
+    let done = false;
+    const stop = () => { done = true; ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(t => vp.removeEventListener(t, stop, true)); jumpCancel = null; };
+    jumpCancel = stop;
+    const place = () => {
+      const card = wrap.querySelector('.pdf-page-card') || wrap;
+      const cr = card.getBoundingClientRect(), vr = vp.getBoundingClientRect();
+      const delta = cr.top - vr.top + cr.height * (y || 0) / 100 - 70;
+      if (Math.abs(delta) > 2) vp.scrollTop += delta;
+      return Math.abs(delta) <= 2;
+    };
+    place();
+    setTimeout(() => { if (!done) ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(t => vp.addEventListener(t, stop, { capture: true, passive: true })); }, 0);
+    const t0 = performance.now(); let calm = 0;
+    const tick = () => {
+      if (done) return;
+      const ok = place(), now = performance.now();
+      calm = ok ? (calm || now) : 0;
+      if (now - t0 > 2500 || (calm && now - calm > 450)) { stop(); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
   function flashGroup(g) {
     if (!g) return;
     setTimeout(() => {
       document.querySelectorAll(`.pl-link[data-group="${CSS.escape(g)}"]`).forEach(n => { n.classList.remove('pl-flash'); void n.offsetWidth; n.classList.add('pl-flash'); setTimeout(() => n.classList.remove('pl-flash'), 1800); });
-    }, 450);
+    }, 200);
   }
   function openLink(a) {
     const url = typeof a === 'string' ? a : a.url;
