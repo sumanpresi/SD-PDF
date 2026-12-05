@@ -2655,6 +2655,15 @@
         ctx = canvas.getContext('2d');
         ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      } else if (window.sdpdfRenderHtmlPage && await (async () => {
+        // built-in HTML page: draw it as it looks on screen (≈ the same width in points as a PDF page)
+        const r = await window.sdpdfRenderHtmlPage(doc, page, pageIndex, scale * 595 / 740).catch(() => null);
+        if (!r) return false;
+        canvas.width = r.canvas.width; canvas.height = r.canvas.height;
+        ctx = canvas.getContext('2d'); ctx.drawImage(r.canvas, 0, 0);
+        return true;
+      })()) {
+        // drawn above
       } else {
         canvas.width = Math.round(612 * scale); canvas.height = Math.round(792 * scale);
         ctx = canvas.getContext('2d');
@@ -2842,6 +2851,9 @@
           pdfPage = outPdf.addPage([img.width, img.height]);
           if (p.rotation) pdfPage.setRotation(PDFLib.degrees(p.rotation));
           pdfPage.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+        } else if (window.sdpdfDrawHtmlPageIntoPdf && (pdfPage = await window.sdpdfDrawHtmlPageIntoPdf(outPdf, doc, p, i, font).catch(() => null))) {
+          // built-in HTML page saved as it looks on screen (layout + typed form values, text kept searchable)
+          if (p.rotation) pdfPage.setRotation(PDFLib.degrees(p.rotation));
         } else {
           pdfPage = outPdf.addPage([595, 842]);
           if (p.rotation) pdfPage.setRotation(PDFLib.degrees(p.rotation));
@@ -3168,6 +3180,7 @@
   <script src="/sd-pdf-ocr.js"></script>
   <script src="/sd-pdf-textlayer.js"></script>
   <script src="/sd-pdf-selmenu.js"></script>
+  <script src="/sd-pdf-htmlexport.js"></script>
   <script src="/sd-pdf-readaloud.js"></script>
   <script src="/sd-pdf-settings.js"></script>
   <script src="/sd-pdf-account.js"></script>
