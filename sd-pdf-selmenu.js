@@ -106,7 +106,8 @@
     all: '<path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M14 3h1M9 21h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/>',
     open: '<path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>',
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
-    del: '<path d="M3 6h18"/><path d="M19 6l-1 14H6L5 6"/><path d="M9 6V4h6v2"/>'
+    del: '<path d="M3 6h18"/><path d="M19 6l-1 14H6L5 6"/><path d="M9 6V4h6v2"/>',
+    rd: '<rect x="3" y="9" width="18" height="6" rx="1" fill="currentColor"/><path d="M3 5h18M3 19h18"/>'
   };
   const ic = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
@@ -613,6 +614,8 @@
       { icon: 'ul', label: 'Underline', run: () => addMarks(info, 'underline', LINE_COLOR.underline) },
       { icon: 'st', label: 'Strikethrough', run: () => addMarks(info, 'strike', LINE_COLOR.strike) },
       '-',
+      // every place this text appears, on every page, marked for redaction to check (Find & Redact All)
+      ...(window.sdpdfFindRedact && info.text.trim() ? [{ icon: 'rd', label: 'Redact everywhere…', run: () => window.sdpdfFindRedact.open(info.text) }] : []),
       { icon: 'cm', label: 'Add comment…', run: () => commentOnSelection(info) },
       { icon: 'ln', label: 'Add link…', run: () => linkOnSelection(info) },
       '-',
