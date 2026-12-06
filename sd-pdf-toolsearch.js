@@ -26,6 +26,7 @@
     sign: 'sign signature fill and sign e-sign esign initials autograph date stamp signing',
     edit: 'edit text edit words fix typo highlight underline strike ink draw pen annotate comment note markup',
     redact: 'redact black out hide blackout remove sensitive information sanitize strip metadata hidden actions javascript clean',
+    findredact: 'find and redact redact all every page search redact black out number card number credit card debit card masked xxxx aadhaar pan phone mobile email ifsc account personal details sensitive hide everywhere remove all occurrences',
     read: 'read aloud listen speak voice audio text to speech tts narrate dark theme sepia',
     assistant: 'assistant ai summary summarize summarise ask question chat answer explain key points key terms gpt gemini claude meaning find answer',
     liquid: 'liquid mode reflow fit screen phone mobile readable big text small screen zoom reading view',
