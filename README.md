@@ -16,6 +16,8 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 
 **Scans**: Recognize Text (OCR, 17 languages) and searchable PDF copies.
 
+**Compare & convert text**: Compare PDFs (two open documents, page by page: pages added or removed are matched first, then the words added and removed are shown, with a downloadable report; only text is compared, and pages without text are listed as not compared), PDF to Markdown (headings from text size, lists, simple tables, with a preview that says what was guessed), and Search All Open PDFs (one search over every tab, with page numbers).
+
 **Assistant**: on-device summary, questions answered from the document with page links, key terms. Optional **Smart search** finds answers by meaning with the all-MiniLM-L6-v2 model running on the phone (one-time download, then offline). With your own AI key, long documents send only the passages that match the question.
 
 **Protect**: real PDF passwords with AES-256 (optionally blocking printing, copying or editing), password-protected PDFs are unlocked on opening so every tool works, redact (burned in), remove hidden actions and metadata, privacy PIN cover, RAM-only mode.
@@ -42,6 +44,7 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 | `sd-pdf-semantic.js`, `sd-pdf-embed-worker.js` | Assistant Smart search: on-device MiniLM meaning vectors (Transformers.js), cached in IndexedDB |
 | `sd-pdf-toolsearch.js` | Plain-words tool search in All tools |
 | `sd-pdf-formdetect.js` | Make Form Fillable: detects blanks on flat forms and adds real AcroForm fields |
+| `sd-pdf-compare.js` | Compare PDFs, PDF to Markdown, Search All Open PDFs (tests: `node tests/compare.test.cjs`, `tests/e2e/compare-tools.cjs`) |
 | `sw.js` | Offline cache and share target |
 | `manifest.webmanifest` | Install, file handler, share target |
 
