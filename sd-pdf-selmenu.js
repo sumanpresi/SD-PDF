@@ -29,6 +29,18 @@
   #pl-ctx .cx-sw button:hover{box-shadow:0 0 0 2px #0f172a}
   #pl-ctx hr{border:0;border-top:1px solid #f1f5f9;margin:4px 2px}
   #pl-ctx .danger,#pl-ctx .danger svg{color:#e11d48}
+  /* Touch: a compact sheet of big chips, placed clear of the selected words and the phone's own
+     selection handles, copy bar and search bar (never on top of the text you picked). */
+  #pl-ctx.touch{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;max-width:none;width:min(560px,calc(100vw - 16px));padding:10px;border-radius:18px}
+  #pl-ctx.touch .cx-q{flex-basis:100%;margin:0;padding:0 4px 6px;font-size:12px}
+  #pl-ctx.touch hr{display:none}
+  #pl-ctx.touch button.cx{width:auto;min-height:44px;padding:9px 14px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;font:600 14px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;touch-action:manipulation}
+  #pl-ctx.touch button.cx.lead{background:#0f172a;border-color:#0f172a;color:#fff}
+  #pl-ctx.touch button.cx.lead svg{color:#fff}
+  #pl-ctx.touch button.cx kbd{display:none}
+  #pl-ctx.touch .cx-sw{padding:0 4px;gap:10px}
+  #pl-ctx.touch .cx-sw button{width:30px;height:30px}
+  #pl-ctx.touch .pressed{background:#e2e8f0!important}
   .pl-side{display:none;flex-direction:column;width:20rem;flex:none;background:#fff;border-left:1px solid #e2e8f0;z-index:30;min-height:0;font:13px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
   .pl-side.on{display:flex}
   body.pl-lnk-open #tool-panel{display:none!important}
@@ -580,34 +592,68 @@
   // ------------------------------------------------------------------ menu
   let menu = null;
   function closeMenu() { if (menu) { menu.remove(); menu = null; } }
-  function showMenu(x, y, items, quote) {
+  function showMenu(x, y, items, quote, opts) {
     closeMenu();
+    const touch = !!(opts && opts.touch);
     menu = document.createElement('div'); menu.id = 'pl-ctx'; menu.setAttribute('role', 'menu');
+    if (touch) menu.className = 'touch';
     let html = quote ? `<div class="cx-q">“${esc(quote.replace(/\s+/g, ' ').slice(0, 80))}”</div>` : '';
     items.forEach((it, k) => {
       if (it === '-') { html += '<hr>'; return; }
       if (it.swatches) { html += `<div class="cx-sw">${HL.map(([n, c], j) => `<button data-sw="${j}" title="Highlight ${n}" style="background:${c.replace(/[\d.]+\)$/, '1)')}"></button>`).join('')}</div>`; return; }
-      html += `<button class="cx ${it.danger ? 'danger' : ''}" role="menuitem" data-k="${k}">${ic(it.icon)}<span>${esc(it.label)}</span>${it.kbd ? `<kbd>${it.kbd}</kbd>` : ''}</button>`;
+      html += `<button class="cx ${it.danger ? 'danger' : ''} ${it.lead ? 'lead' : ''}" role="menuitem" data-k="${k}">${ic(it.icon)}<span>${esc(it.label)}</span>${it.kbd ? `<kbd>${it.kbd}</kbd>` : ''}</button>`;
     });
     menu.innerHTML = html;
     document.body.appendChild(menu);
     menu.addEventListener('mousedown', e => e.preventDefault());   // keep the text selected while clicking
-    menu.addEventListener('click', e => {
-      const sw = e.target.closest('[data-sw]');
+    const act = (target) => {
+      const sw = target.closest('[data-sw]');
       if (sw) { const it = items.find(i => i.swatches); closeMenu(); it.swatches(HL[+sw.dataset.sw][1]); return; }
-      const b = e.target.closest('[data-k]'); if (!b) return;
+      const b = target.closest('[data-k]'); if (!b) return;
       const it = items[+b.dataset.k]; closeMenu(); it.run();
-    });
-    // keep on screen
+    };
+    menu.addEventListener('click', e => act(e.target));
+    if (touch) {
+      // A finger on the menu must not reach the page underneath: no moving the selection, no phone
+      // "search" popup, no long-press. Act when the finger lifts on the same chip it went down on.
+      let down = null;
+      menu.addEventListener('touchstart', e => { e.preventDefault(); down = e.target.closest('[data-k],[data-sw]'); if (down) down.classList.add('pressed'); }, { passive: false });
+      menu.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+      menu.addEventListener('touchend', e => {
+        e.preventDefault();
+        const t = e.changedTouches[0], el = t && document.elementFromPoint(t.clientX, t.clientY);
+        const hit = el && el.closest('[data-k],[data-sw]');
+        if (down) down.classList.remove('pressed');
+        if (down && hit === down) act(hit);
+        down = null;
+      }, { passive: false });
+      menu.addEventListener('touchcancel', () => { if (down) down.classList.remove('pressed'); down = null; });
+    }
     const r = menu.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
-    menu.style.left = Math.max(6, Math.min(x, vw - r.width - 6)) + 'px';
-    menu.style.top = Math.max(6, (y + r.height > vh - 6) ? y - r.height : y) + 'px';
-    const first = menu.querySelector('button.cx'); if (first) first.focus({ preventScroll: true });
+    const a = opts && opts.anchor;
+    if (touch && a) {
+      // Clear of the selection: below it past the handles (~48px) when the words are in the top half,
+      // otherwise above it past the phone's copy bar (~64px). Centred on the words, kept on screen.
+      const HANDLES = 48, COPYBAR = 64;
+      let top = (a.top + a.bottom) / 2 < vh / 2 ? a.bottom + HANDLES : a.top - COPYBAR - r.height;
+      if (top + r.height > vh - 6) top = a.top - COPYBAR - r.height;
+      if (top < 6) top = Math.min(vh - r.height - 6, a.bottom + HANDLES);
+      menu.style.top = Math.max(6, top) + 'px';
+      menu.style.left = Math.max(8, Math.min((a.left + a.right) / 2 - r.width / 2, vw - r.width - 8)) + 'px';
+    } else {
+      menu.style.left = Math.max(6, Math.min(x, vw - r.width - 6)) + 'px';
+      menu.style.top = Math.max(6, (y + r.height > vh - 6) ? y - r.height : y) + 'px';
+    }
+    const first = menu.querySelector('button.cx'); if (first && !touch) first.focus({ preventScroll: true });
   }
 
-  function selectionItems(info) {
+  function selectionItems(info, touch) {
+    // After an action the selection (and, on phones, its handles and search popup) goes away.
+    const then = (f) => () => { f(); clearSel(); };
+    const redact = window.sdpdfFindRedact && info.text.trim() ? [{ icon: 'rd', label: 'Redact everywhere…', lead: touch, run: then(() => window.sdpdfFindRedact.open(info.text)) }] : [];
     return [
-      { icon: 'copy', label: 'Copy', kbd: mac ? '⌘C' : 'Ctrl+C', run: () => copyText(info.text) },
+      ...(touch ? redact : []),
+      { icon: 'copy', label: 'Copy', kbd: mac ? '⌘C' : 'Ctrl+C', run: () => { copyText(info.text); setTimeout(clearSel, 400); } },
       '-',
       { icon: 'hl', label: 'Highlight', run: () => addMarks(info, 'highlight', state.highlightColor || HL[0][1]) },
       { swatches: (c) => { state.highlightColor = c; try { localStorage.setItem('sdpdf.hlColor', c); } catch (e) {} addMarks(info, 'highlight', c); } },
@@ -615,11 +661,11 @@
       { icon: 'st', label: 'Strikethrough', run: () => addMarks(info, 'strike', LINE_COLOR.strike) },
       '-',
       // every place this text appears, on every page, marked for redaction to check (Find & Redact All)
-      ...(window.sdpdfFindRedact && info.text.trim() ? [{ icon: 'rd', label: 'Redact everywhere…', run: () => window.sdpdfFindRedact.open(info.text) }] : []),
-      { icon: 'cm', label: 'Add comment…', run: () => commentOnSelection(info) },
-      { icon: 'ln', label: 'Add link…', run: () => linkOnSelection(info) },
+      ...(touch ? [] : redact),
+      { icon: 'cm', label: touch ? 'Comment' : 'Add comment…', run: then(() => commentOnSelection(info)) },
+      { icon: 'ln', label: touch ? 'Link' : 'Add link…', run: then(() => linkOnSelection(info)) },
       '-',
-      { icon: 'web', label: `Search the web`, run: () => window.open('https://www.google.com/search?q=' + encodeURIComponent(info.text.replace(/\s+/g, ' ').slice(0, 300)), '_blank', 'noopener') }
+      { icon: 'web', label: touch ? 'Search web' : `Search the web`, run: () => window.open('https://www.google.com/search?q=' + encodeURIComponent(info.text.replace(/\s+/g, ' ').slice(0, 300)), '_blank', 'noopener') }
     ];
   }
   function pageItems(pg, px, py) {
@@ -682,7 +728,7 @@
     tmr = setTimeout(() => {
       const info = selectionInfo(); if (!info) return;
       const rs = info.range.getBoundingClientRect();
-      showMenu(Math.max(8, rs.left), rs.bottom + 34, selectionItems(info), info.text);   // below the phone's own copy bar
+      showMenu(rs.left, rs.bottom, selectionItems(info, true), info.text, { touch: true, anchor: rs });
     }, 650);
   });
   // Comment tool (speech bubble on the tools bar): tap the page -> side panel instead of the popup
