@@ -22,6 +22,18 @@ import java.util.List;
 public class SdPdfLauncherActivity extends LauncherActivity {
     private static final String[] PREFERRED = {"com.android.chrome", "com.chrome.beta"};
 
+    /**
+     * Opens SD-PDF only when some browser can show it; otherwise explains why it can't (Chrome
+     * turned off, no browser) instead of failing silently. Checked here, on the screen the icon
+     * opens, so SD-PDF starts exactly as it did before this check existed.
+     */
+    @Override
+    protected boolean shouldLaunchImmediately() {
+        if (NoBrowser.browserAvailable(this)) return true;
+        NoBrowser.explain(this);
+        return false;
+    }
+
     @Override
     protected TwaLauncher createTwaLauncher() {
         String chrome = installedChrome();
