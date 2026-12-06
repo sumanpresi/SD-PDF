@@ -311,8 +311,12 @@
   };
 
   function open(text) {
+    try { window.getSelection().removeAllRanges(); } catch (e) {}
     state.activePanel = 'redact';
-    if (typeof renderToolPanel === 'function') renderToolPanel();
+    if (state.view !== 'reader' && typeof renderAll === 'function') { state.view = 'reader'; renderAll(); }
+    else if (typeof renderToolPanel === 'function') renderToolPanel();
+    try { if (typeof renderReaderHeader === 'function') renderReaderHeader(); if (typeof renderBottomNav === 'function') renderBottomNav(); } catch (e) {}
+    const pb = $('tool-panel-body'); if (pb) pb.scrollTop = 0;
     const box = $('fr-wrap') && $('fr-wrap').parentElement;
     if (box && text) panel(box, getActiveDoc(), text.replace(/\s+/g, ' ').trim().slice(0, 200));
   }
