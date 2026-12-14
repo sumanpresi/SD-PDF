@@ -10,6 +10,8 @@ android {
         applicationId = "com.sumanpresi.sdpdf"
         minSdk = 24
         targetSdk = 35
+        // Each GitHub Actions build gets a higher version number, so a new APK installs over the old one.
+        // The app itself loads https://sd-pdf.vercel.app, so web fixes reach the APK without a rebuild.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
