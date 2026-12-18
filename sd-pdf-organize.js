@@ -43,6 +43,18 @@
   #pl-org-ghost .og-count{position:absolute;top:-8px;right:-8px;background:#2563eb;color:#fff;font-size:12px;font-weight:700;border-radius:999px;min-width:24px;height:24px;display:flex;align-items:center;justify-content:center;padding:0 6px}
   #pl-org .og-help{font-size:11px;color:#64748b;padding:0 2px 10px}
   #pl-org .og-zoom{display:flex;align-items:center;gap:4px}
+  #pl-org .og-n{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:currentColor;font-size:10px;font-weight:700}
+  #pl-org .og-n[hidden]{display:none}
+  #pl-org .og-n>span{color:#fff}
+  #pl-org .og-btn.primary .og-n>span{color:#dc2626}
+  #pl-org .og-cm{position:absolute;bottom:6px;right:6px;font-size:10px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:6px;padding:1px 5px;z-index:2}
+  /* Narrow screens (Fold cover screen, split screen): wrap the actions instead of hiding them off the edge */
+  @media (max-width:600px){
+    #pl-org .og-head{padding:8px 10px;gap:6px}
+    #pl-org .og-head .og-btn{padding:0 9px}
+    #pl-org .og-bar{flex-wrap:wrap;overflow-x:visible;padding:8px 10px;gap:6px}
+    #pl-org .og-bar .og-btn{flex:1 1 auto;padding:0 9px}
+  }
   `;
   document.head.appendChild(css);
 
@@ -72,9 +84,32 @@
       job().catch(() => {}).finally(() => { running--; pump(); });
     }
   }
+  // Cache key changes when the page's marks change, so a new highlight shows up in the grid.
+  function thumbKey(p) {
+    const a = p.annotations || [];
+    if (!a.length) return p.id;
+    const j = JSON.stringify(a); let h = 0;
+    for (let i = 0; i < j.length; i += 3) h = (h * 31 + j.charCodeAt(i)) | 0;
+    return p.id + ':' + a.length + ':' + j.length + ':' + h;
+  }
   async function makeThumb(d, p) {
-    if (thumbCache.has(p.id)) return thumbCache.get(p.id);
+    const key = thumbKey(p);
+    if (thumbCache.has(key)) return thumbCache.get(key);
     let out = null;
+    // Pages with highlights, drawings, notes, signatures or redactions: draw them the way they will be
+    // saved, so the grid shows what you marked.
+    if ((p.annotations || []).length && typeof renderPageToOffscreenCanvas === 'function') {
+      try {
+        let scale = 0.5;
+        if (p.sourcePdfDocId && p.sourcePageNumber && pdfJsRegistry[p.sourcePdfDocId]) {
+          const v1 = (await pdfJsRegistry[p.sourcePdfDocId].getPage(p.sourcePageNumber)).getViewport({ scale: 1 });
+          scale = Math.min(3, (260 * Math.min(2, devicePixelRatio || 1)) / Math.max(v1.width, v1.height));
+        } else if (p.blank) scale = (260 * Math.min(2, devicePixelRatio || 1)) / Math.max(p.blank.w, p.blank.h);
+        const cv = await renderPageToOffscreenCanvas(d, p, Math.max(0, d.pages.indexOf(p)), scale);
+        if (cv && cv.width) out = { kind: 'img', src: cv.toDataURL('image/jpeg', 0.82), w: cv.width, h: cv.height };
+      } catch (e) { out = null; }
+    }
+    if (out) { thumbCache.set(key, out); return out; }
     if (p.sourcePdfDocId && p.sourcePageNumber && pdfJsRegistry[p.sourcePdfDocId]) {
       const pg = await pdfJsRegistry[p.sourcePdfDocId].getPage(p.sourcePageNumber);
       const v1 = pg.getViewport({ scale: 1 });
@@ -88,7 +123,7 @@
     } else {
       out = { kind: 'html', html: p.html || '' };
     }
-    thumbCache.set(p.id, out);
+    thumbCache.set(key, out);
     return out;
   }
   function paintThumb(box, t) {
@@ -118,6 +153,44 @@
     } else box.style.transform = r ? `rotate(${r}deg)` : '';
   }
 
+  // ---------------------------------------------------------------- blank pages
+  // A blank page takes the size of the page before it (A4 if there is none), and is saved as a
+  // real empty page of that size — not a short strip with placeholder text.
+  const blankHtml = (w, h) => `<div class="sdpdf-blank" style="width:100%;aspect-ratio:${w}/${h};background:#fff"></div>`;
+  function makeBlank(w, h) {
+    return { id: uid('p-blank'), rotation: 0, annotations: [], textExtracted: true, plainText: '', blank: { w, h }, html: blankHtml(w, h) };
+  }
+  async function pageSize(p) {
+    if (!p) return null;
+    if (p.blank) return { w: p.blank.w, h: p.blank.h };
+    if (p.sourcePdfDocId && p.sourcePageNumber && pdfJsRegistry[p.sourcePdfDocId]) {
+      const pg = await pdfJsRegistry[p.sourcePdfDocId].getPage(p.sourcePageNumber);
+      const v = pg.getViewport({ scale: 1 });
+      return { w: Math.round(v.width * 100) / 100, h: Math.round(v.height * 100) / 100 };
+    }
+    return null;
+  }
+  async function blankPageFor(d, refIdx) {
+    let size = null;
+    const n = d.pages.length;
+    // the page before the insert point, else the one after, else any sized page
+    const order = [refIdx, refIdx + 1, ...d.pages.map((_, i) => i)].filter(i => i >= 0 && i < n);
+    for (const i of order) { try { size = await pageSize(d.pages[i]); } catch (e) {} if (size) break; }
+    if (!size) size = { w: 595, h: 842 };
+    return makeBlank(size.w, size.h);
+  }
+  // Blank pages made by older versions were a short strip with "New Blank Page" written on it.
+  function upgradeOldBlank(p) {
+    if (p && !p.blank && /^p-blank/.test(p.id || '') && /min-h-\[420px\]/.test(p.html || '')) {
+      p.blank = { w: 595, h: 842 }; p.html = blankHtml(595, 842);
+      if (/^Blank page added by user\.?$/.test(p.plainText || '')) p.plainText = '';
+      return true;
+    }
+    return false;
+  }
+  window.sdpdfBlankPage = blankPageFor;
+  window.sdpdfUpgradeOldBlank = upgradeOldBlank;
+
   // ---------------------------------------------------------------- render
   function open() {
     if (root) { render(); return; }
@@ -134,8 +207,8 @@
         <button class="og-btn" id="og-all">${icon('all')}<span id="og-all-l">Select all</span></button>
         <button class="og-btn" id="og-rl" title="Rotate left">${icon('rl')}Left</button>
         <button class="og-btn" id="og-rr" title="Rotate right">${icon('rr')}Right</button>
-        <button class="og-btn danger" id="og-del">${icon('del')}Delete</button>
-        <button class="og-btn" id="og-ext">${icon('ext')}Extract</button>
+        <button class="og-btn danger" id="og-del">${icon('del')}Delete<span class="og-n" id="og-del-n" hidden><span></span></span></button>
+        <button class="og-btn" id="og-ext">${icon('ext')}Extract<span class="og-n" id="og-ext-n" hidden><span></span></span></button>
         <button class="og-btn" id="og-add">${icon('add')}Blank page</button>
       </div>
       <div class="og-scroll" id="og-scroll">
@@ -177,7 +250,7 @@
     $('og-name').textContent = d.name;
     $('og-help').textContent = (matchMedia('(pointer:coarse)').matches
       ? 'Tap pages to select. Press and hold a page, then drag to move it. Double-tap to open.'
-      : 'Click to select (Shift-click for a range). Drag pages to move them. Double-click to open.');
+      : 'Click a page to select it (Ctrl-click to add or remove, Shift-click for a range). Drag pages to move them. Double-click to open.');
     const grid = $('og-grid');
     grid.style.setProperty('--og-size', tileSize + 'px');
     grid.innerHTML = '';
@@ -193,9 +266,10 @@
       t.className = 'og-tile' + (selected.has(p.id) ? ' sel' : '') + (i === state.currentPage ? ' cur' : '');
       t.dataset.i = i; t.dataset.id = p.id;
       const r = ((p.rotation || 0) % 360 + 360) % 360;
-      t.innerHTML = `<div class="og-thumb"><div class="og-check"></div>${r ? `<div class="og-rot">${r}°</div>` : ''}<div class="og-page"><div class="og-ph"></div></div></div><div class="og-num">${i + 1}</div>`;
+      const nc = (d.comments || []).filter(c => c.pageIndex === i).length;
+      t.innerHTML = `<div class="og-thumb"><div class="og-check"></div>${r ? `<div class="og-rot">${r}°</div>` : ''}${nc ? `<div class="og-cm" title="${nc} comment${nc === 1 ? '' : 's'}">${nc} note${nc === 1 ? '' : 's'}</div>` : ''}<div class="og-page"><div class="og-ph"></div></div></div><div class="og-num">${i + 1}</div>`;
       grid.appendChild(t);
-      const cached = thumbCache.get(p.id);
+      const cached = thumbCache.get(thumbKey(p));
       if (cached) { const box = t.querySelector('.og-page'); paintThumb(box, cached); requestAnimationFrame(() => fitRotation(box, r)); }
       else thumbIO.observe(t);
     });
@@ -208,6 +282,10 @@
     $('og-sub').textContent = `${d.pages.length} page${d.pages.length === 1 ? '' : 's'}` + (n ? ` · ${n} selected` : '');
     $('og-all-l').textContent = n === d.pages.length ? 'Select none' : 'Select all';
     ['og-rl', 'og-rr', 'og-del', 'og-ext'].forEach(id => { $(id).disabled = !n; });
+    // Show how many pages Delete / Extract will act on, so pages selected earlier (maybe scrolled out
+    // of view) are never removed by surprise.
+    ['og-del-n', 'og-ext-n'].forEach(id => { const b = $(id); b.hidden = n < 1; b.firstChild.textContent = n; });
+    $('og-del').title = n ? `Delete ${n} selected page${n === 1 ? '' : 's'}` : 'Delete';
   }
 
   // ---------------------------------------------------------------- page operations
@@ -273,11 +351,12 @@
     close();
     await materializeAndOpenBinaryPdf(tempDoc, `Extracted ${idxs.length} page${idxs.length === 1 ? '' : 's'}`);
   }
-  function addBlank() {
+  async function addBlank() {
     const d = doc(), old = d.pages.slice();
     const idxs = d.pages.map((p, i) => selected.has(p.id) ? i : -1).filter(i => i >= 0);
     const at = idxs.length ? idxs[idxs.length - 1] + 1 : d.pages.length;
-    const p = { id: uid('p-blank'), rotation: 0, annotations: [], textExtracted: true, plainText: '', html: `<div class="p-10 min-h-[420px] flex flex-col items-center justify-center text-slate-300 text-xs m-6 rounded-xl"> </div>` };
+    const p = await blankPageFor(d, at - 1);
+    if (doc() !== d) return;
     d.pages.splice(at, 0, p); remap(d, old);
     selected.clear(); selected.add(p.id);
     commit(`Blank page added as page ${at + 1}`);
@@ -357,15 +436,23 @@
       }
       s = null;
     }
-    function tap(i, e) {
+    function tap(i, e, touch) {
       const d = doc(), p = d.pages[i]; if (!p) return;
       const now = Date.now();
       if (lastTap.i === i && now - lastTap.t < 330) { lastTap = { t: 0, i: -1 }; openPage(i); return; }
       lastTap = { t: now, i };
       if (e.shiftKey && lastTapped != null) {
         const a = Math.min(lastTapped, i), b = Math.max(lastTapped, i);
+        if (!(e.ctrlKey || e.metaKey)) selected.clear();
         for (let k = a; k <= b; k++) selected.add(d.pages[k].id);
-      } else if (selected.has(p.id)) selected.delete(p.id); else selected.add(p.id);
+      } else if (touch || e.ctrlKey || e.metaKey) {
+        // Phones: tapping toggles, so several pages can be picked one by one. Desktop: Ctrl/⌘-click.
+        if (selected.has(p.id)) selected.delete(p.id); else selected.add(p.id);
+      } else {
+        // Desktop: a plain click selects just this page (click it again to clear), as in Acrobat
+        const only = selected.size === 1 && selected.has(p.id);
+        selected.clear(); if (!only) selected.add(p.id);
+      }
       lastTapped = i; refreshSel();
     }
 
@@ -391,7 +478,7 @@
       if (!s || e.pointerId !== s.id) return;
       if (s.dragging) { endDrag(true); return; }
       const wasMoved = s.moved, i = s.i; clearTimeout(s.timer); s = null;
-      if (!wasMoved) tap(i, e);
+      if (!wasMoved) tap(i, e, e.pointerType !== 'mouse');
     });
     window.addEventListener('pointercancel', e => { if (s && e.pointerId === s.id) endDrag(!!(s && s.dragging)); });
     grid.addEventListener('contextmenu', e => e.preventDefault());
@@ -429,6 +516,7 @@
   }
   const prevPages = renderPages;
   renderPages = function () {
+    try { const d0 = getActiveDoc(); if (d0 && d0.pages.some(upgradeOldBlank)) { try { schedulePersist(); } catch (e) {} } } catch (e) {}
     const out = prevPages.apply(this, arguments);
     try {
       const d = getActiveDoc();

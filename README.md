@@ -36,9 +36,10 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | Core app (viewer, annotations, forms, signing, redaction, organize, export) |
+| `index.html` | App page: layout and markup, loads the scripts below in order |
+| `sd-pdf-core.js` | Core app (viewer, annotations, forms, signing, redaction, organize, export) |
 | `sd-pdf-plus.js` | Added tools: Drive, OCR, Liquid Mode, outline, split, insert, crop, watermark, header/footer, stamps, images to PDF, properties, print, assistant, settings |
-| `sd-pdf-settings.js` | Settings screen and the AI provider router used by the Assistant |
+| `sd-pdf-settings.js` | Settings screen and the AI provider router used by the Assistant; API keys are stored encrypted (AES-GCM, device-only key) |
 | `sd-pdf-layout.js` | Fold / split-screen / pop-up layout, drag and drop, tab reordering, multi-window sync |
 | `sd-pdf-protect.js`, `sd-pdf-qpdf-worker.js`, `vendor/qpdf/` | Password Protect (AES-256), unlocking encrypted PDFs, extra lossless compression, using qpdf compiled to WebAssembly |
 | `sd-pdf-semantic.js`, `sd-pdf-embed-worker.js` | Assistant Smart search: on-device MiniLM meaning vectors (Transformers.js), cached in IndexedDB |

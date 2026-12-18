@@ -214,7 +214,43 @@
       t.setAttribute('aria-expanded', q !== 'collapsed');
     }
     if (qtSavedPos()) requestAnimationFrame(restoreQt);
+    scheduleReserveQt();
   }
+  // Keep the floating tools off the page itself: while the bar sits in its default place (not moved by
+  // hand, not docked), widen the page area's left padding just enough that pages start to its right.
+  // Phones (< 480px wide) keep the full width — there the bar is folded to two small buttons over
+  // the page margin.
+  let qtReserve = -1, qtReserveRaf = 0;
+  function reserveQt() {
+    qtReserveRaf = 0;
+    const bar = $('floating-quick-tools'), v = $('pdf-viewport'); if (!bar || !v) return;
+    let need = 0;
+    const floating = !qtDocked() && root.dataset.qt !== 'hidden' && !qtSavedPos() && !document.body.classList.contains('pl-cmt-open');
+    if (floating && innerWidth >= 480 && bar.offsetWidth && v.offsetWidth) {
+      const br = bar.getBoundingClientRect(), vr = v.getBoundingClientRect();
+      if (br.right > vr.left && br.left < vr.right) need = Math.ceil(br.right - vr.left + 10);
+    }
+    v.style.paddingLeft = '';
+    const base = parseFloat(getComputedStyle(v).paddingLeft) || 0;
+    const want = need > base ? need : 0;
+    if (want) v.style.paddingLeft = want + 'px';
+    if (want !== qtReserve) {
+      qtReserve = want;
+      // re-fit the pages to the new width (once; same value next time, so no loop)
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    }
+  }
+  function scheduleReserveQt() { if (!qtReserveRaf) qtReserveRaf = requestAnimationFrame(reserveQt); }
+  window.addEventListener('resize', scheduleReserveQt);
+  try {
+    const mo = new MutationObserver(scheduleReserveQt);
+    mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    mo.observe(root, { attributes: true, attributeFilter: ['class', 'data-qt'] });
+    const watchBar = () => { const b = $('floating-quick-tools'); if (b && !b.dataset.plReserve) { b.dataset.plReserve = '1'; mo.observe(b, { attributes: true, attributeFilter: ['style'] }); } };
+    watchBar(); document.addEventListener('DOMContentLoaded', watchBar);
+  } catch (e) {}
+  window.sdpdfReserveQt = reserveQt;
+
   try {
     const prevAll = renderAll;
     renderAll = function () { const r = prevAll.apply(this, arguments); try { root.classList.toggle('lay-reader', state.view === 'reader' && innerWidth < 768); } catch (e) {} return r; };
