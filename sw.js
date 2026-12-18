@@ -1,5 +1,5 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v57';
+const VERSION = 'sdpdf-v58';
 // Libraries live at fixed, versioned addresses, so they are kept in their own cache that
 // survives app updates (otherwise every update would wipe them and break offline use).
 const LIB = 'sdpdf-lib-1';
@@ -62,11 +62,31 @@ self.addEventListener('fetch', (e) => {
   if (/googleapis\.com$|accounts\.google\.com$|generativelanguage/.test(url.hostname) && !url.hostname.startsWith('fonts.')) return;
   if (url.origin !== location.origin && !CDN_HOSTS.includes(url.hostname)) return;   // AI providers and other APIs: straight to the network
 
-  // App pages: network first, fall back to cache when offline
-  if (e.request.mode === 'navigate' || (url.origin === location.origin && SHELL.includes(url.pathname))) {
-    e.respondWith(fetch(e.request).then(res => {
-      const copy = res.clone(); caches.open(VERSION).then(c => c.put(url.pathname === '/' || e.request.mode === 'navigate' ? '/' : e.request, copy)); return res;
-    }).catch(() => caches.match(e.request.mode === 'navigate' ? '/' : e.request).then(r => r || caches.match('/'))));
+  // The app itself (the page and its files): straight from this version's cache, so SD-PDF — and
+  // a PDF opened from WhatsApp — starts without waiting on the network for ~35 files. Each release
+  // bumps VERSION; the browser then installs the new files in the background and the app offers
+  // to reload ("A new version of SD-PDF is ready").
+  const appPage = e.request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html');
+  if (url.origin === location.origin && (appPage || (e.request.mode !== 'navigate' && SHELL.includes(url.pathname)))) {
+    const key = appPage ? '/' : url.pathname;
+    e.respondWith((async () => {
+      const c = await caches.open(VERSION);
+      const hit = await c.match(key);
+      if (hit) return hit;
+      try {
+        const res = await fetch(e.request);
+        if (res.ok && !res.redirected) c.put(key, res.clone());
+        return res;
+      } catch (err) {
+        return (await caches.match(key)) || (await caches.match('/')) || Response.error();
+      }
+    })());
+    return;
+  }
+  // Other pages (privacy, terms…): network first, cached copy when offline. (These used to be
+  // stored as '/', which could replace the app page in the offline cache.)
+  if (e.request.mode === 'navigate') {
+    e.respondWith(fetch(e.request).catch(() => caches.match(e.request).then(r => r || caches.match('/'))));
     return;
   }
 

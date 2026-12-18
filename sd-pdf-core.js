@@ -463,6 +463,8 @@
       const targetEphemeral = !state.ephemeralMode;
       if (targetEphemeral) {
         try {
+          // every saved PDF must be in memory before storage is wiped, or it would be lost
+          try { await loadAllSavedPdfs(); } catch (e) {}
           await idbWipeAll();
           state.ephemeralMode = true;
           showToast('RAM-only mode enabled — verified local storage wiped', 'success');
@@ -507,40 +509,70 @@
         if (saved.selectedSignatureId) state.selectedSignatureId = saved.selectedSignatureId;
         if (saved.formValues && typeof saved.formValues === 'object') state.formValues = saved.formValues;
 
-        let missingBinaries = 0;
-        const docsNeedingReindex = [];
-        for (const doc of state.docs) {
-          if (doc.type === 'pdf-binary') {
-            try {
-              const bytes = await idbGet(IDB_PDF_STORE, doc.id);
-              if (bytes && bytes.byteLength > 0) {
-                const u8 = new Uint8Array(bytes);
-                rawBytesRegistry[doc.id] = u8;
-                if (window.pdfjsLib) {
-                  pdfJsRegistry[doc.id] = await pdfjsLib.getDocument({ data: u8.slice(0) }).promise;
-                }
-                if (!doc.indexingComplete || doc.pages.some(p => !p.textExtracted)) {
-                  docsNeedingReindex.push(doc);
-                }
-              } else {
-                missingBinaries++;
-              }
-            } catch (e) {
-              missingBinaries++;
-            }
-          }
-        }
-        if (missingBinaries > 0) {
-          showStorageWarning(`${missingBinaries} PDF(s) could not be reopened from this device.`);
-        }
-        // Resume interrupted background indexing for ALL incomplete documents!
-        if (docsNeedingReindex.length > 0) {
-          enqueueBackgroundTextIndexing(docsNeedingReindex);
+        // Only the PDF on screen is read back now (unless a file is arriving from another app, which
+        // will take the screen anyway); every other saved PDF loads in the background afterwards.
+        // Reading and parsing every saved PDF before showing anything made start-up — and opening a
+        // PDF from WhatsApp — slower with every document kept.
+        if (!LAUNCHED_WITH_FILE) {
+          const active = state.docs.find(d => d.id === state.activeDocId) || state.docs[0];
+          if (active) await loadSavedPdf(active);
         }
       } catch (err) {
         showStorageWarning('Could not reopen your last session.');
       }
     }
+
+    // ---- saved PDFs, loaded on demand / in the background ----
+    const LAUNCHED_WITH_FILE = /[?&](nativefile|shared)=1\b/.test(location.search);
+    const savedPdfLoads = {};          // doc id -> promise (each saved PDF is read at most once)
+    const savedPdfFailed = new Set();  // saved PDFs whose bytes are gone from this device
+    const rerenderAfterLoad = new Set();
+    let missingBinariesCount = 0, missingWarnTimer = null;
+    function loadSavedPdf(doc) {
+      if (!doc || doc.type !== 'pdf-binary') return Promise.resolve();
+      if (savedPdfLoads[doc.id]) return savedPdfLoads[doc.id];
+      if (rawBytesRegistry[doc.id] && pdfJsRegistry[doc.id]) return (savedPdfLoads[doc.id] = Promise.resolve());
+      savedPdfLoads[doc.id] = (async () => {
+        try {
+          if (!rawBytesRegistry[doc.id]) {
+            const bytes = await idbGet(IDB_PDF_STORE, doc.id);
+            if (!(bytes && bytes.byteLength > 0)) throw new Error('missing');
+            rawBytesRegistry[doc.id] = new Uint8Array(bytes);
+          }
+          if (window.pdfjsLib && !pdfJsRegistry[doc.id]) {
+            pdfJsRegistry[doc.id] = await pdfjsLib.getDocument({ data: rawBytesRegistry[doc.id].slice(0) }).promise;
+          }
+          // pages copied in from another saved PDF need that one too
+          const others = [...new Set(doc.pages.map(p => p.sourcePdfDocId).filter(id => id && id !== doc.id && !pdfJsRegistry[id]))];
+          for (const id of others) { const o = state.docs.find(d => d.id === id); if (o) await loadSavedPdf(o); }
+          // resume interrupted background text indexing
+          if (!doc.indexingComplete || doc.pages.some(p => !p.textExtracted)) enqueueBackgroundTextIndexing([doc]);
+        } catch (e) {
+          savedPdfFailed.add(doc.id);
+          missingBinariesCount++;
+          clearTimeout(missingWarnTimer);
+          missingWarnTimer = setTimeout(() => showStorageWarning(`${missingBinariesCount} PDF(s) could not be reopened from this device.`), 400);
+        }
+      })();
+      return savedPdfLoads[doc.id];
+    }
+    window.sdpdfLoadSavedPdf = loadSavedPdf;
+    // Resolves once every saved PDF has been read back (tools that look across documents, and
+    // switching off on-device saving, wait for this).
+    let allSavedPdfsLoaded = null;
+    function loadAllSavedPdfs() {
+      if (allSavedPdfsLoaded) return allSavedPdfsLoaded;
+      allSavedPdfsLoaded = (async () => {
+        const order = [...state.docs].sort((a, b) => (b.id === state.activeDocId) - (a.id === state.activeDocId) || state.openTabIds.includes(b.id) - state.openTabIds.includes(a.id));
+        for (const d of order) {
+          if (!state.docs.includes(d)) continue;
+          await loadSavedPdf(d);
+          await new Promise(r => setTimeout(r, 0));   // stay responsive between documents
+        }
+      })();
+      return allSavedPdfsLoaded;
+    }
+    window.sdpdfAllSavedPdfsLoaded = () => loadAllSavedPdfs();
 
     // =========================================================================
     // HELPERS
@@ -1043,6 +1075,9 @@
       const q = state.searchQuery.trim();
       const qRegex = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null;
 
+      // The page on screen is drawn first; its neighbours start once it is done (drawn together,
+      // they shared the PDF engine and the first page took about twice as long to appear).
+      const firstDraws = [], laterDraws = [];
       doc.pages.forEach((page, pIdx) => {
         const wrapper = document.createElement('div');
         wrapper.id = `pdf-page-wrap-${pIdx}`;
@@ -1082,10 +1117,23 @@
           slot.className = 'relative w-full min-h-[420px] bg-white';
           slot.dataset.pageIndex = String(pIdx);
           contentLayer.appendChild(slot);
-          if (!pdfJsRegistry[page.sourcePdfDocId]) {
+          if (!pdfJsRegistry[page.sourcePdfDocId] && !savedPdfFailed.has(page.sourcePdfDocId) && state.docs.some(d => d.id === page.sourcePdfDocId && d.type === 'pdf-binary')) {
+            // saved PDF not read back yet: read it now, then draw the pages
+            slot.innerHTML = `<div class="p-8 text-center text-xs text-slate-400">Loading…</div>`;
+            const srcId = page.sourcePdfDocId;
+            if (!rerenderAfterLoad.has(srcId)) {
+              rerenderAfterLoad.add(srcId);
+              loadSavedPdf(state.docs.find(d => d.id === srcId)).then(() => {
+                rerenderAfterLoad.delete(srcId);
+                if (getActiveDoc() === doc && (pdfJsRegistry[srcId] || savedPdfFailed.has(srcId))) renderPages();
+              });
+            }
+          } else if (!pdfJsRegistry[page.sourcePdfDocId]) {
             slot.innerHTML = `<div class="p-8 text-center text-xs text-rose-600 bg-rose-50 m-4 rounded-xl">Binary PDF data is not loaded in memory. Re-open the original file to view.</div>`;
+          } else if (pIdx === state.currentPage) {
+            firstDraws.push(renderPdfJsPageIntoSlot(doc, page, slot, 1.5));
           } else if (pIdx < 3 || Math.abs(pIdx - state.currentPage) <= 1) {
-            renderPdfJsPageIntoSlot(doc, page, slot, 1.5);
+            laterDraws.push(() => { if (slot.isConnected) renderPdfJsPageIntoSlot(doc, page, slot, 1.5); });
           } else if (lazyObserver) {
             lazyObserver.observe(slot);
           }
@@ -1179,6 +1227,7 @@
         wrapper.appendChild(card); wrapper.appendChild(footer);
         container.appendChild(wrapper);
       });
+      if (laterDraws.length) Promise.allSettled(firstDraws).then(() => laterDraws.forEach(f => f()));
 
       state.searchMatchedPages = matchedPages;
       document.getElementById('search-count').textContent = q ? `${totalSearchMatches} match${totalSearchMatches === 1 ? '' : 'es'}` : '0 matches';
@@ -2042,21 +2091,6 @@
         pdfJsRegistry[docId] = pdfProxy;
         rawBytesRegistry[docId] = rawBytes;
 
-        if (!state.ephemeralMode) {
-          try { await idbPut(IDB_PDF_STORE, docId, rawBytes); }
-          catch (e) { showStorageWarning(`Could not save ${file.name} on this device (${e.message || 'quota'}).`); }
-        }
-
-        let realMeta = {}, sanRep = { hasXmp: false, hasEmbeddedFiles: false, hasJavaScript: false, pageActions: 0, annotActions: 0, fieldActions: 0, assocFiles: 0 }, acroFields = [];
-        if (window.PDFLib) {
-          try {
-            const libDoc = await PDFLib.PDFDocument.load(rawBytes, { ignoreEncryption: true });
-            realMeta = { title: libDoc.getTitle() || '', author: libDoc.getAuthor() || '', subject: libDoc.getSubject() || '', creator: libDoc.getCreator() || '', producer: libDoc.getProducer() || '', keywords: libDoc.getKeywords() || '' };
-            sanRep = await inspectPdfSecurityStructures(libDoc);
-            acroFields = extractAcroFormFields(libDoc);
-          } catch (e) {}
-        }
-
         const pages = [];
         for (let i = 1; i <= pdfProxy.numPages; i++) {
           pages.push({ id: uid('p-up'), rotation: 0, annotations: [], plainText: '', textExtracted: false, sourcePdfDocId: docId, sourcePageNumber: i });
@@ -2065,14 +2099,39 @@
         const newDoc = {
           id: docId, name: file.name, sizeLabel: formatBytes(rawBytes.byteLength), modified: 'Just now',
           starred: false, locked: false, passcodeHash: '', passcodeSalt: '', type: 'pdf-binary', indexingComplete: false,
-          metadata: realMeta, sanitizationReport: sanRep, acroFormFields: acroFields, bookmarks: [], comments: [], pages
+          metadata: {}, sanitizationReport: { hasXmp: false, hasEmbeddedFiles: false, hasJavaScript: false, pageActions: 0, annotActions: 0, fieldActions: 0, assocFiles: 0 },
+          acroFormFields: [], bookmarks: [], comments: [], pages
         };
         if (unlockedFromPassword) newDoc.unlockedFromPassword = true;
+        // Show the PDF as soon as it can be drawn. Saving it on the phone and reading its details
+        // (title, author, form fields, hidden scripts) happen right after, without holding it back.
         state.docs.unshift(newDoc);
-        schedulePersist();
         openDocument(newDoc.id);
-        startBackgroundTextIndexing(newDoc);
-        showToast(`Opened ${file.name} (${pages.length}p${acroFields.length ? `, ${acroFields.length} AcroForm fields` : ''})`, 'success');
+        showToast(`Opened ${file.name} (${pages.length}p)`, 'success');
+        try { window.dispatchEvent(new CustomEvent('sdpdf:file-opened', { detail: { id: docId } })); } catch (e) {}
+        (async () => {
+          await new Promise(r => setTimeout(r, 60));          // let the first page paint first
+          if (!state.ephemeralMode) {
+            try { await idbPut(IDB_PDF_STORE, docId, rawBytes); }
+            catch (e) { showStorageWarning(`Could not save ${file.name} on this device (${e.message || 'quota'}).`); }
+          }
+          let fieldsFound = 0;
+          if (window.PDFLib) {
+            try {
+              const libDoc = await PDFLib.PDFDocument.load(rawBytes, { ignoreEncryption: true });
+              newDoc.metadata = { title: libDoc.getTitle() || '', author: libDoc.getAuthor() || '', subject: libDoc.getSubject() || '', creator: libDoc.getCreator() || '', producer: libDoc.getProducer() || '', keywords: libDoc.getKeywords() || '' };
+              newDoc.sanitizationReport = await inspectPdfSecurityStructures(libDoc);
+              newDoc.acroFormFields = extractAcroFormFields(libDoc);
+              fieldsFound = newDoc.acroFormFields.length;
+            } catch (e) {}
+          }
+          schedulePersist();
+          if (!state.docs.includes(newDoc)) return;
+          // form fields found: redraw so the fields get their full lists and options
+          if (fieldsFound && getActiveDoc() === newDoc) { try { renderAll(); } catch (e) {} showToast(`${fieldsFound} form field${fieldsFound === 1 ? '' : 's'} ready to fill`, 'success'); }
+          else { try { renderReaderHeader(); } catch (e) {} }
+          startBackgroundTextIndexing(newDoc);
+        })();
       } catch (err) {
         showToast(`Could not open PDF: ${err.message || 'Invalid file'}`, 'error');
       }
@@ -2704,4 +2763,11 @@
       } finally {
         requestAnimationFrame(() => document.documentElement.classList.remove('sdpdf-loading'));
       }
+      // The rest of the saved PDFs: in the background. When a file is arriving from another app,
+      // wait until it is open (or a few seconds) so the two don't compete for the PDF engine.
+      const startRest = () => setTimeout(loadAllSavedPdfs, 300);
+      if (LAUNCHED_WITH_FILE) {
+        let started = false; const go = () => { if (!started) { started = true; startRest(); } };
+        window.addEventListener('sdpdf:file-opened', go, { once: true }); setTimeout(go, 8000);
+      } else startRest();
     })();
