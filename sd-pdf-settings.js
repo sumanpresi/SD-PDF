@@ -23,15 +23,66 @@
     set(k, v) { try { if (v === null || v === undefined || v === '') localStorage.removeItem('sdpdf.' + k); else localStorage.setItem('sdpdf.' + k, v); } catch (e) {} }
   };
   const rememberKeys = () => LS.get('ai.rememberKeys', '1') === '1';
+  // API keys are encrypted before they are stored (AES-GCM, 256-bit). The encryption key is created
+  // on this device as a non-exportable browser key kept in IndexedDB, so the stored text is useless if
+  // copied off the phone, a backup, or the browser's storage files. Decrypted keys live only in memory.
+  // (If the browser has no Web Crypto / IndexedDB, keys are kept as before.)
+  const ENC = 'enc:v1:';
+  const keyName = (p) => 'sdpdf.ai.' + p + '.key';
+  const KEYRING = (() => {
+    let ckP = null;
+    const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); };
+    const unb64 = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    function cryptoKey() {
+      if (ckP) return ckP;
+      ckP = new Promise((res, rej) => {
+        if (!window.crypto || !crypto.subtle || !window.indexedDB) { rej(new Error('no crypto')); return; }
+        const r = indexedDB.open('sdpdf-keyring', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('k');
+        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          const db = r.result;
+          const g = db.transaction('k').objectStore('k').get('main');
+          g.onerror = () => rej(g.error);
+          g.onsuccess = async () => {
+            if (g.result) { res(g.result); return; }
+            try {
+              const k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+              const tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(k, 'main');
+              tx.oncomplete = () => res(k); tx.onerror = () => rej(tx.error);
+            } catch (e) { rej(e); }
+          };
+        };
+      });
+      ckP.catch(() => { ckP = null; });
+      return ckP;
+    }
+    return {
+      async enc(v) {
+        const k = await cryptoKey(), iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(v)));
+        return ENC + b64(iv) + ':' + b64(ct);
+      },
+      async dec(s) {
+        const [iv, ct] = s.slice(ENC.length).split(':');
+        const k = await cryptoKey();
+        return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, k, unb64(ct)));
+      }
+    };
+  })();
+  const keyMem = {};          // provider -> key, decrypted, this session only
+  let keyGen = 0;
   const KEYS = {
-    get(p) {
-      try { return sessionStorage.getItem('sdpdf.ai.' + p + '.key') || localStorage.getItem('sdpdf.ai.' + p + '.key') || ''; } catch (e) { return ''; }
-    },
+    get(p) { return keyMem[p] || ''; },
     set(p, v) {
+      keyMem[p] = v || '';
+      const gen = ++keyGen;
       try {
-        localStorage.removeItem('sdpdf.ai.' + p + '.key'); sessionStorage.removeItem('sdpdf.ai.' + p + '.key');
+        localStorage.removeItem(keyName(p)); sessionStorage.removeItem(keyName(p));
         if (!v) return;
-        (rememberKeys() ? localStorage : sessionStorage).setItem('sdpdf.ai.' + p + '.key', v);
+        const store = rememberKeys() ? localStorage : sessionStorage;
+        KEYRING.enc(v).then(e => { if (gen === keyGen || keyMem[p] === v) store.setItem(keyName(p), e); })
+          .catch(() => { if (keyMem[p] === v) try { store.setItem(keyName(p), v); } catch (e) {} });
       } catch (e) {}
     }
   };
@@ -98,13 +149,31 @@
   };
   const ORDER = Object.keys(PROVIDERS);
 
-  // Move the old single Gemini key into the new per-provider storage (once).
-  try {
-    const oldKey = localStorage.getItem('sdpdf.geminiKey');
-    if (oldKey && !KEYS.get('gemini')) { KEYS.set('gemini', oldKey); if (!LS.get('ai.provider', '')) LS.set('ai.provider', 'gemini'); }
-    const oldModel = localStorage.getItem('sdpdf.geminiModel');
-    if (oldModel && !LS.get('ai.gemini.model', '')) LS.set('ai.gemini.model', oldModel);
-  } catch (e) {}
+  // Read the stored keys into memory: decrypt encrypted ones, and encrypt any older plain-text key
+  // in place. Also move the old single Gemini key into the per-provider storage (once).
+  const keysReady = (async () => {
+    for (const p of ORDER) {
+      for (const store of [sessionStorage, localStorage]) {
+        let raw = null; try { raw = store.getItem(keyName(p)); } catch (e) {}
+        if (!raw) continue;
+        if (raw.startsWith(ENC)) {
+          try { keyMem[p] = await KEYRING.dec(raw); } catch (e) { /* the device key is gone (storage cleared): the key must be entered again */ try { store.removeItem(keyName(p)); } catch (er) {} }
+        } else {
+          keyMem[p] = raw;
+          try { store.setItem(keyName(p), await KEYRING.enc(raw)); } catch (e) {}
+        }
+        break;
+      }
+    }
+    try {
+      const oldKey = localStorage.getItem('sdpdf.geminiKey');
+      if (oldKey && !KEYS.get('gemini')) { KEYS.set('gemini', oldKey); if (!LS.get('ai.provider', '')) LS.set('ai.provider', 'gemini'); }
+      if (oldKey) localStorage.removeItem('sdpdf.geminiKey');
+      const oldModel = localStorage.getItem('sdpdf.geminiModel');
+      if (oldModel && !LS.get('ai.gemini.model', '')) LS.set('ai.gemini.model', oldModel);
+    } catch (e) {}
+    try { if (document.documentElement.classList.contains('sd-settings-open')) render(); } catch (e) {}
+  })();
 
   const base = (p) => p === 'custom' ? (LS.get('ai.custom.base', '') || '').replace(/\/+$/, '') : PROVIDERS[p].base;
   const model = (p) => LS.get('ai.' + p + '.model', '') || PROVIDERS[p].models[0] || '';
@@ -135,6 +204,7 @@
   }
 
   async function listModels(p) {
+    await keysReady;
     const P = PROVIDERS[p], b = base(p);
     if (!b) throw new Error('Enter the server address first.');
     try {
@@ -150,6 +220,7 @@
   }
 
   async function chat(prompt, opts = {}) {
+    await keysReady;
     const p = opts.provider || activeProvider();
     if (!p) throw new Error('Pick an AI provider in Settings › AI & API keys.');
     if (!ready(p)) throw new Error(`Add your ${PROVIDERS[p].name} API key in Settings › AI & API keys.`);
@@ -181,6 +252,7 @@
     providers: PROVIDERS,
     active: activeProvider,
     ready: () => ready(),
+    keysReady,
     label: () => { const p = activeProvider(); return p ? `${PROVIDERS[p].name.replace(/\s*\(.*\)$/, '')} · ${model(p)}` : ''; },
     // Document context is limited per provider so long PDFs don't exceed small context windows.
     contextLimit: () => ({ gemini: 400000, anthropic: 300000, openai: 200000, openrouter: 150000 }[activeProvider()] || 60000),
