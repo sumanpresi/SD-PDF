@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
 
+import androidx.browser.customtabs.CustomTabsClient;
 import androidx.core.content.FileProvider;
 
 
@@ -69,6 +70,9 @@ public class OpenPdfActivity extends Activity {
                 + " uris=" + sources.size() + " from=" + getCallingPackageSafe());
         if (sources.isEmpty()) { openApp(null); return; }
 
+        // Wake Chrome now, while the file is being copied, so SD-PDF's page starts loading sooner.
+        warmUpChrome();
+
         new Thread(() -> {
             ArrayList<Uri> copies = new ArrayList<>();
             ArrayList<String> failed = new ArrayList<>();
@@ -117,6 +121,15 @@ public class OpenPdfActivity extends Activity {
             }
             runOnUiThread(() -> finishImport(copies, failed, sources.size()));
         }).start();
+    }
+
+    /** Starts Chrome's browser process in the background (no window). Harmless if it is running. */
+    private void warmUpChrome() {
+        for (String pkg : new String[]{"com.android.chrome", "com.chrome.beta"}) {
+            try {
+                if (CustomTabsClient.connectAndInitialize(getApplicationContext(), pkg)) return;
+            } catch (RuntimeException ignored) { }
+        }
     }
 
     /** All copied: open them. Some failed: say which, then open the rest. All failed: say why. */
