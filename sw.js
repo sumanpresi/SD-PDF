@@ -1,14 +1,15 @@
 /* SD-PDF service worker: offline app shell, cached CDN libraries, Android "Share to SD-PDF". */
-const VERSION = 'sdpdf-v58';
+const VERSION = 'sdpdf-v59';
 // Libraries live at fixed, versioned addresses, so they are kept in their own cache that
 // survives app updates (otherwise every update would wipe them and break offline use).
 const LIB = 'sdpdf-lib-1';
-// The core libraries and fonts now ship with the app itself (in /vendor and /styles), so only the
-// optional OCR engine is still fetched from a CDN, the first time Recognize Text is used.
-const LIBS = [
-  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'
-];
-const SHELL = ['/', '/index.html', '/sd-pdf-core.js', '/sd-pdf-plus.js', '/sd-pdf-zoom.js', '/sd-pdf-edittext.js', '/sd-pdf-annot.js', '/sd-pdf-safety.js', '/sd-pdf-organize.js', '/sd-pdf-watermark.js', '/sd-pdf-ocr.js', '/sd-pdf-textlayer.js', '/sd-pdf-selmenu.js', '/sd-pdf-htmlexport.js', '/sd-pdf-readaloud.js', '/sd-pdf-settings.js', '/sd-pdf-account.js', '/sd-pdf-layout.js', '/sd-pdf-protect.js', '/sd-pdf-qpdf-worker.js', '/vendor/qpdf/qpdf.js', '/vendor/qpdf/qpdf.wasm', '/sd-pdf-toolsearch.js', '/sd-pdf-semantic.js', '/sd-pdf-embed-worker.js', '/sd-pdf-formdetect.js', '/sd-pdf-compare.js', '/sd-pdf-findredact.js', '/sd-pdf-a11y.js', '/styles/app.css', '/vendor/fonts/fonts.css', '/vendor/fonts/inter-latin-400-normal.woff2', '/vendor/fonts/inter-latin-500-normal.woff2', '/vendor/fonts/inter-latin-600-normal.woff2', '/vendor/fonts/inter-latin-700-normal.woff2', '/vendor/fonts/inter-latin-800-normal.woff2', '/vendor/fonts/caveat-latin-600-normal.woff2', '/vendor/fonts/playfair-display-latin-700-normal.woff2', '/vendor/lucide.min.js', '/vendor/pdf-lib.min.js', '/vendor/pdfjs/pdf.min.js', '/vendor/pdfjs/pdf.worker.min.js', '/fonts/NotoSansDevanagari-Regular.ttf', '/fonts/NotoSansDevanagari-Bold.ttf', '/vendor/fontkit.umd.min.js', '/vendor/regenerator-runtime.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/tools.png'];
+// The core libraries, fonts and the OCR engine all ship with the app itself (in /vendor and /styles).
+// The OCR engine (about 8 MB) is fetched the first time Recognize Text is used, not at install.
+const LIBS = [];
+// Versioned vendor folders that are big and only needed by one tool: cached on first use in LIB,
+// so an app update does not throw them away.
+const LIB_PATHS = ['/vendor/tesseract-5.1.1/'];
+const SHELL = ['/', '/index.html', '/sd-pdf-config.js', '/sd-pdf-qtboot.js', '/sd-pdf-core.js', '/sd-pdf-plus.js', '/sd-pdf-zoom.js', '/sd-pdf-edittext.js', '/sd-pdf-annot.js', '/sd-pdf-safety.js', '/sd-pdf-organize.js', '/sd-pdf-watermark.js', '/sd-pdf-ocr.js', '/sd-pdf-textlayer.js', '/sd-pdf-selmenu.js', '/sd-pdf-htmlexport.js', '/sd-pdf-readaloud.js', '/sd-pdf-settings.js', '/sd-pdf-account.js', '/sd-pdf-layout.js', '/sd-pdf-protect.js', '/sd-pdf-qpdf-worker.js', '/vendor/qpdf/qpdf.js', '/vendor/qpdf/qpdf.wasm', '/sd-pdf-toolsearch.js', '/sd-pdf-semantic.js', '/sd-pdf-embed-worker.js', '/sd-pdf-formdetect.js', '/sd-pdf-compare.js', '/sd-pdf-findredact.js', '/sd-pdf-a11y.js', '/styles/app.css', '/vendor/fonts/fonts.css', '/vendor/fonts/inter-latin-400-normal.woff2', '/vendor/fonts/inter-latin-500-normal.woff2', '/vendor/fonts/inter-latin-600-normal.woff2', '/vendor/fonts/inter-latin-700-normal.woff2', '/vendor/fonts/inter-latin-800-normal.woff2', '/vendor/fonts/caveat-latin-600-normal.woff2', '/vendor/fonts/playfair-display-latin-700-normal.woff2', '/vendor/lucide.min.js', '/vendor/pdf-lib.min.js', '/vendor/pdfjs/pdf.min.js', '/vendor/pdfjs/pdf.worker.min.js', '/fonts/NotoSansDevanagari-Regular.ttf', '/fonts/NotoSansDevanagari-Bold.ttf', '/vendor/fontkit.umd.min.js', '/vendor/regenerator-runtime.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/tools.png'];
 const CDN_HOSTS = ['cdn.tailwindcss.com', 'unpkg.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com', 'tessdata.projectnaptha.com'];
 
 self.addEventListener('install', (e) => {
@@ -94,6 +95,13 @@ self.addEventListener('fetch', (e) => {
   if (CDN_HOSTS.includes(url.hostname)) {
     e.respondWith(caches.match(e.request, { ignoreVary: true }).then(hit => hit || fetch(e.request).then(res => {
       if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(LIB).then(c => c.put(e.request, copy)); }
+      return res;
+    })));
+    return;
+  }
+  if (url.origin === location.origin && LIB_PATHS.some(p => url.pathname.startsWith(p))) {
+    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(LIB).then(c => c.put(e.request, copy)); }
       return res;
     })));
     return;

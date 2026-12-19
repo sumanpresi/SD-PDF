@@ -26,12 +26,14 @@
       const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s);
     });
   }
+  // OCR engine shipped with the app (was loaded from a CDN); only language data is downloaded.
+  const TESS_DIR = '/vendor/tesseract-5.1.1/';
   let worker = null, workerLang = null;
   async function getWorker(lang, onLog) {
-    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    await loadScript(TESS_DIR + 'tesseract.min.js');
     if (worker && workerLang === lang) return worker;
     if (worker) { try { await worker.terminate(); } catch (e) {} }
-    worker = await Tesseract.createWorker(lang, 1, { logger: m => onLog && onLog(m) });
+    worker = await Tesseract.createWorker(lang, 1, { workerPath: TESS_DIR + 'worker.min.js', corePath: TESS_DIR + 'core', workerBlobURL: false, logger: m => onLog && onLog(m) });
     workerLang = lang; return worker;
   }
 

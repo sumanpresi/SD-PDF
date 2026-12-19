@@ -239,7 +239,35 @@
     // =========================================================================
     // INITIAL SAMPLE DOCUMENTS
     // =========================================================================
+    // The welcome pages are HTML, so their search / summary text is read from that HTML when the
+    // samples are created. A hand-typed copy went out of date when the wording changed.
+    // (Invoice and form keep their typed text: it reads better than their table cells.)
+    function sampleHtmlToText(html) {
+      if (!html || typeof DOMParser === 'undefined') return '';
+      const root = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html').body;
+      const BLOCK = /^(DIV|P|H[1-6]|LI|TR|TD|TH|SECTION|HEADER|FOOTER|TABLE|UL|OL|LABEL)$/;
+      const parts = [];
+      const walk = (el) => {
+        const hasBlockChild = [...el.children].some(c => BLOCK.test(c.tagName));
+        if (!hasBlockChild) {
+          const t = el.textContent.replace(/\s+/g, ' ').trim();
+          if (t) parts.push(/[.!?:]$/.test(t) ? t : t + '.');
+          return;
+        }
+        el.childNodes.forEach(n => {
+          if (n.nodeType === 1) walk(n);
+          else if (n.nodeType === 3) { const t = n.textContent.replace(/\s+/g, ' ').trim(); if (t) parts.push(/[.!?:]$/.test(t) ? t : t + '.'); }
+        });
+      };
+      walk(root.firstElementChild);
+      return parts.join(' ');
+    }
     function createInitialDocs() {
+      const docs = buildInitialDocs();
+      docs.forEach(d => d.id === 'doc-welcome' && d.pages.forEach(p => { if (p.html) { const t = sampleHtmlToText(p.html); if (t) p.plainText = t; } }));
+      return docs;
+    }
+    function buildInitialDocs() {
       return [
         {
           id: 'doc-welcome',
@@ -503,6 +531,10 @@
         if (!saved) return;
         if (saved.theme && ['light', 'sepia', 'dark'].includes(saved.theme)) state.theme = saved.theme;
         if (Array.isArray(saved.docs) && saved.docs.length > 0) state.docs = saved.docs;
+        // A welcome sample saved by an older version still has the out-of-date search text: refresh it
+        // (only while its pages are still the untouched sample pages).
+        const savedWelcome = state.docs.find(d => d.id === 'doc-welcome' && d.type === 'rich');
+        if (savedWelcome) savedWelcome.pages.forEach(p => { if (p.html && (p.id === 'p-w1' || p.id === 'p-w2')) { const t = sampleHtmlToText(p.html); if (t) p.plainText = t; } });
         if (Array.isArray(saved.openTabIds)) state.openTabIds = saved.openTabIds.filter(id => state.docs.some(d => d.id === id));
         if (saved.activeDocId) state.activeDocId = saved.activeDocId;
         if (Array.isArray(saved.savedSignatures) && saved.savedSignatures.length > 0) state.savedSignatures = saved.savedSignatures;

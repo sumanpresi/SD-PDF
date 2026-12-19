@@ -153,12 +153,16 @@
   function appendMoreTools() {
     const body = $('tool-panel-body'); if (!body || $('plus-tools-grid')) return;
     const wrap = document.createElement('div');
-    wrap.innerHTML = `<div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 pt-2">More tools</div><div id="plus-tools-grid" class="space-y-1.5 mt-1.5"></div>`;
+    wrap.innerHTML = `<div id="plus-tools-head" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 pt-2">More tools</div><div id="plus-tools-grid" class="space-y-1.5 mt-1.5"></div>`;
     body.appendChild(wrap);
     const grid = $('plus-tools-grid');
     const draw = (f = '') => {
       grid.innerHTML = '';
-      TOOLS.filter(t => !f || (t.name + ' ' + t.desc).toLowerCase().includes(f)).forEach(t => {
+      const list = TOOLS.filter(t => !f || (t.name + ' ' + t.desc).toLowerCase().includes(f));
+      // No heading over an empty list (typing a search that matches none of these tools left
+      // a lone "More tools" title).
+      const head = $('plus-tools-head'); if (head) head.classList.toggle('hidden', !list.length);
+      list.forEach(t => {
         const b = document.createElement('button');
         b.className = 'w-full flex items-center gap-3 p-2.5 rounded-xl hover:bg-slate-100 transition text-left';
         b.innerHTML = `<span class="w-9 h-9 rounded-xl ${t.color} flex items-center justify-center shrink-0"><i data-lucide="${t.icon}" class="w-4 h-4"></i></span><div class="min-w-0"><div class="font-semibold text-xs text-slate-900">${t.name}</div><div class="text-[11px] text-slate-500 truncate">${t.desc}</div></div>`;
@@ -458,12 +462,14 @@
   // =====================================================================
   // OCR (tesseract.js, runs in the browser)
   // =====================================================================
+  // OCR engine shipped with the app (was loaded from a CDN); only language data is downloaded.
+  const TESS_DIR = '/vendor/tesseract-5.1.1/';
   let ocrWorker = null, ocrLang = null;
   async function getOcrWorker(lang, onProgress) {
-    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    await loadScript(TESS_DIR + 'tesseract.min.js');
     if (ocrWorker && ocrLang === lang) return ocrWorker;
     if (ocrWorker) { try { await ocrWorker.terminate(); } catch (e) {} }
-    ocrWorker = await Tesseract.createWorker(lang, 1, { logger: m => onProgress && onProgress(m) });
+    ocrWorker = await Tesseract.createWorker(lang, 1, { workerPath: TESS_DIR + 'worker.min.js', corePath: TESS_DIR + 'core', workerBlobURL: false, logger: m => onProgress && onProgress(m) });
     ocrLang = lang; return ocrWorker;
   }
   PANELS.ocr = (body, doc) => window.sdpdfOcrPanel(body, doc);
@@ -1139,14 +1145,22 @@
     }
     icons();
   }
-  const origRenderAll = renderAll;
-  renderAll = function () {
-    origRenderAll();
+  // Same look as the built-in pills: the hover colour is removed while a pill is selected, or a
+  // tapped pill kept its light-grey hover background under white text and could not be read.
+  function syncPlusPills() {
     document.querySelectorAll('[data-plus-pill]').forEach(b => {
       const on = state.activePanel === b.dataset.plusPill;
       b.classList.toggle('bg-slate-900', on); b.classList.toggle('text-white', on);
+      b.classList.toggle('text-slate-700', !on); b.classList.toggle('hover:bg-slate-200/80', !on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-  };
+  }
+  const origRenderAll = renderAll;
+  renderAll = function () { origRenderAll(); syncPlusPills(); };
+  if (typeof renderReaderHeader === 'function') {
+    const origHeader = renderReaderHeader;
+    renderReaderHeader = function () { origHeader.apply(this, arguments); syncPlusPills(); };
+  }
 
   const style = document.createElement('style');
   style.textContent = `.pl-lq-hl{background:rgba(250,204,21,.28);border-radius:6px;box-shadow:0 0 0 4px rgba(250,204,21,.28)} #pl-liquid article p{text-align:left;hyphens:auto}`;
