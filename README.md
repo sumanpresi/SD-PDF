@@ -46,9 +46,18 @@ A phone-first PDF reader and editor built as an installable web app (PWA), model
 | `sd-pdf-toolsearch.js` | Plain-words tool search in All tools |
 | `sd-pdf-formdetect.js` | Make Form Fillable: detects blanks on flat forms and adds real AcroForm fields |
 | `sd-pdf-compare.js` | Compare PDFs, PDF to Markdown, Search All Open PDFs (tests: `node tests/compare.test.cjs`, `tests/e2e/compare-tools.cjs`) |
+| `sd-pdf-config.js`, `sd-pdf-qtboot.js` | Google client ID; quick-tools placement before first paint (separate files because the page forbids inline scripts) |
+| `vendor/tesseract-5.1.1/` | OCR engine served by the app itself (only language data is downloaded) |
 | `sw.js` | Offline cache and share target |
 | `manifest.webmanifest` | Install, file handler, share target |
 
 ## Google Drive setup
 
-SD-PDF has its own Google Cloud project, **SD-PDF** (`sd-pdf-516211`), whose sign-in screen is named "SD-PDF". The OAuth Web client ID is set in `index.html` (`window.SDPDF_GOOGLE_CLIENT_ID`) and only accepts `https://sd-pdf.vercel.app`. The project is in **Testing**; add any other Google account that should sign in under Google Auth Platform › Audience › Test users.
+SD-PDF has its own Google Cloud project, **SD-PDF** (`sd-pdf-516211`), whose sign-in screen is named "SD-PDF". The OAuth Web client ID is set in `sd-pdf-config.js` (`window.SDPDF_GOOGLE_CLIENT_ID`) and only accepts `https://sd-pdf.vercel.app`. The project is in **Testing**; add any other Google account that should sign in under Google Auth Platform › Audience › Test users.
+
+## Security rules (vercel.json)
+
+The page only runs scripts from SD-PDF itself, Google sign-in (`accounts.google.com/gsi/`) and the
+pinned Smart search engine (`cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/`). Inline
+`<script>` blocks and `eval` are blocked, so put new code in a `.js` file. Network requests
+(AI providers, Drive, OCR language data) are not restricted.
