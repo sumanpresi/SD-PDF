@@ -675,16 +675,19 @@
       try {
         slotEl.innerHTML = `<div class="py-24 text-center text-xs text-slate-400">Rendering page ${sourcePageNumber}...</div>`;
         const page = await pdfProxy.getPage(sourcePageNumber);
-        const viewport = page.getViewport({ scale });
+        // Never draw a page bigger than the phone can hold: large maps and plans (A0, A1) at the
+        // requested scale made single pictures of 60+ MB, and a few of them crashed Chrome.
+        const viewport = page.getViewport({ scale: safeRenderScale(page, scale) });
         const canvas = document.createElement('canvas');
         canvas.className = 'w-full h-auto block select-none bg-white';
-        canvas.width = viewport.width; canvas.height = viewport.height;
+        canvas.width = Math.floor(viewport.width); canvas.height = Math.floor(viewport.height);
         const ctx = canvas.getContext('2d');
         await page.render({ canvasContext: ctx, viewport }).promise;
 
         slotEl.innerHTML = '';
         slotEl.appendChild(canvas);
         slotEl.dataset.renderedScale = String(scale);
+        if (slotEl.isConnected) scheduleCanvasBudget();
 
         // Overlay real interactive AcroForm widgets: Checkbox, Radio, Dropdown <select>, and Text <input>
         try {
@@ -775,6 +778,9 @@
             });
           }
         } catch (e) {}
+        // Let pdf.js drop this page's decoded pictures and fonts now that it is drawn. A scanned
+        // page keeps a full-size copy of its picture otherwise, for every page ever shown.
+        try { page.cleanup(); } catch (e) {}
       } catch (err) {
         slotEl.dataset.renderedScale = '';
         slotEl.innerHTML = `
@@ -789,6 +795,72 @@
       }
     }
 
+    // =========================================================================
+    // MEMORY LIMITS FOR DRAWN PAGES
+    // Every drawn page is a picture held in memory (an A4 page sharp enough for a large phone
+    // screen is about 20 MB). Pages used to stay drawn after scrolling past them, so reading
+    // through a long or scanned PDF kept adding pictures until Chrome ran out of memory and closed
+    // SD-PDF (seen on a Galaxy Z Fold, whose big sharp screen makes each picture larger).
+    // Now each page is capped in size, and pages far from the screen are let go once the total
+    // passes a budget; they are drawn again when scrolled back to.
+    // =========================================================================
+    const IS_TOUCH_DEVICE = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    const DEVICE_MEMORY_GB = navigator.deviceMemory || (IS_TOUCH_DEVICE ? 4 : 8);
+    const MAX_PAGE_PIXELS = IS_TOUCH_DEVICE ? 5e6 : 12e6;     // one page: ~20 MB on phones, ~48 MB on computers
+    const MAX_PAGE_SIDE = 4096;                               // largest canvas side every phone browser draws
+    const DRAWN_PAGES_BUDGET = (IS_TOUCH_DEVICE ? 30e6 : 90e6) * (DEVICE_MEMORY_GB < 4 ? 0.6 : 1);   // all drawn pages together
+
+    function safeRenderScale(page, scale) {
+      const vp1 = page.getViewport({ scale: 1 });
+      let s = scale;
+      const area = vp1.width * vp1.height * s * s;
+      if (area > MAX_PAGE_PIXELS) s *= Math.sqrt(MAX_PAGE_PIXELS / area);
+      const side = Math.max(vp1.width, vp1.height) * s;
+      if (side > MAX_PAGE_SIDE) s *= MAX_PAGE_SIDE / side;
+      return Math.max(0.25, s);
+    }
+
+    let canvasBudgetTimer = null;
+    function scheduleCanvasBudget() {
+      clearTimeout(canvasBudgetTimer);
+      canvasBudgetTimer = setTimeout(enforceCanvasBudget, 120);
+    }
+    // Lets go of the drawn pages farthest from what is on screen until the rest fit the budget.
+    function enforceCanvasBudget() {
+      const v = document.getElementById('pdf-viewport'), c = document.getElementById('pdf-pages-container');
+      if (!v || !c) return;
+      const vr = v.getBoundingClientRect();
+      const mid = vr.top + vr.height / 2;
+      const drawn = [];
+      let total = 0;
+      c.querySelectorAll('[data-page-index]').forEach(slot => {
+        const cv = slot.querySelector('canvas');
+        if (!cv || !slot.dataset.renderedScale) return;
+        const px = cv.width * cv.height;
+        total += px;
+        const r = slot.getBoundingClientRect();
+        const near = r.bottom > vr.top - vr.height && r.top < vr.bottom + vr.height;   // on screen or one screen away
+        drawn.push({ slot, cv, px, near, dist: Math.abs((r.top + r.bottom) / 2 - mid) });
+      });
+      if (total <= DRAWN_PAGES_BUDGET) return;
+      drawn.sort((a, b) => b.dist - a.dist);
+      for (const d of drawn) {
+        if (total <= DRAWN_PAGES_BUDGET) break;
+        if (d.near) continue;
+        releaseDrawnPage(d.slot, d.cv);
+        total -= d.px;
+      }
+    }
+    function releaseDrawnPage(slot, cv) {
+      const h = slot.offsetHeight;
+      if (h > 0) slot.style.minHeight = h + 'px';          // keep the page's height, so nothing jumps
+      cv.width = 0; cv.height = 0;                        // frees the picture's memory at once
+      slot.replaceChildren();
+      slot.dataset.renderedScale = '';
+      if (lazyObserver) lazyObserver.observe(slot);       // drawn again when scrolled back to
+    }
+    window.sdpdfCanvasBudget = { enforce: enforceCanvasBudget, schedule: scheduleCanvasBudget, safeRenderScale, MAX_PAGE_PIXELS, DRAWN_PAGES_BUDGET };
+
     function setupLazyObserver(doc) {
       if (lazyObserver) lazyObserver.disconnect();
       if (!('IntersectionObserver' in window)) return;
@@ -798,7 +870,7 @@
             const slot = entry.target;
             const pIdx = parseInt(slot.dataset.pageIndex, 10);
             const pageObj = doc.pages[pIdx];
-            if (pageObj) { renderPdfJsPageIntoSlot(doc, pageObj, slot, 1.5); lazyObserver.unobserve(slot); }
+            if (pageObj) { lazyObserver.unobserve(slot); renderPdfJsPageIntoSlot(doc, pageObj, slot, 1.5).then(() => { slot.style.minHeight = ''; }); }
           }
         });
       }, { root: document.getElementById('pdf-viewport'), rootMargin: '400px 0px' });
@@ -861,6 +933,7 @@
               const tc = await pdfPage.getTextContent();
               p.plainText = tc.items.map(it => it.str).join(' ');
               p.textExtracted = true;
+              try { pdfPage.cleanup(); } catch (e) {}
             } catch (e) {
               failedCount++;
             }
@@ -1560,7 +1633,8 @@
             <div>• Info fields: <strong>${entries.length}</strong> | XMP: <strong>${rep.hasXmp ? 'Yes' : 'No'}</strong></div>
             <div>• EmbeddedFiles: <strong>${rep.hasEmbeddedFiles ? 'Yes' : 'No'}</strong> | AF: <strong>${rep.assocFiles || 0}</strong></div>
             <div>• Catalog JS/OpenAction: <strong>${rep.hasJavaScript ? 'Yes' : 'No'}</strong></div>
-            <div>• Page/Annot/Field Actions: <strong>${(rep.pageActions || 0) + (rep.annotActions || 0) + (rep.fieldActions || 0)}</strong></div>
+            <div>• Page/Annot/Field Actions: <strong>${rep.quick ? 'checked when cleaned' : (rep.pageActions || 0) + (rep.annotActions || 0) + (rep.fieldActions || 0)}</strong></div>
+            ${rep.quick ? '<div class="text-[10px] text-sky-700">Quick check (large file, to save memory). Every page is checked and cleaned when you tap the button below.</div>' : ''}
           </div>
           <div class="space-y-1.5 text-xs pt-1">
             <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50"><input type="checkbox" id="san-meta" checked /> <span>Strip Info, XMP, Files &amp; All Actions</span></label>
@@ -2028,6 +2102,46 @@
     }
 
     const MAX_PDF_BYTES = 75 * 1024 * 1024;
+    const LIGHT_INSPECT_BYTES = 20 * 1024 * 1024;
+
+    // Details of a large PDF (title, author, form fields, hidden scripts, attached files), read with
+    // pdf.js, which already has the file open, instead of loading it a second time with pdf-lib.
+    // The full check of every page and link action still runs when "Remove hidden content" is used.
+    async function inspectWithPdfJs(doc, proxy) {
+      const rep = doc.sanitizationReport || (doc.sanitizationReport = {});
+      try {
+        const m = await proxy.getMetadata();
+        const i = (m && m.info) || {};
+        doc.metadata = { title: i.Title || '', author: i.Author || '', subject: i.Subject || '', creator: i.Creator || '', producer: i.Producer || '', keywords: i.Keywords || '' };
+        rep.hasXmp = !!(m && m.metadata);
+      } catch (e) {}
+      try { const js = await proxy.getJSActions(); if (js && Object.keys(js).length) rep.hasJavaScript = true; } catch (e) {}
+      try { const a = await proxy.getAttachments(); if (a && Object.keys(a).length) rep.hasEmbeddedFiles = true; } catch (e) {}
+      rep.quick = true;
+      let objs = null;
+      try { objs = await proxy.getFieldObjects(); } catch (e) {}
+      doc.acroFormFields = acroFieldsFromPdfJs(objs);
+      return doc.acroFormFields.length;
+    }
+    function acroFieldsFromPdfJs(objs) {
+      const out = [];
+      if (!objs) return out;
+      for (const [name, widgets] of Object.entries(objs)) {
+        const w = (widgets || []).find(x => x && x.type) || {};
+        const val = w.value;
+        if (w.type === 'text') out.push({ name, kind: 'text', value: val == null ? '' : String(val) });
+        else if (w.type === 'checkbox') out.push({ name, kind: 'checkbox', value: !!val && val !== 'Off' });
+        else if (w.type === 'radiobutton') {
+          const options = [...new Set(widgets.map(x => x && x.exportValues).filter(v => v && v !== 'Off'))];
+          out.push({ name, kind: 'radio', value: val && val !== 'Off' ? String(val) : '', options });
+        } else if (w.type === 'combobox' || w.type === 'listbox') {
+          const options = (w.items || []).map(it => String(it.displayValue != null ? it.displayValue : it.exportValue));
+          if (w.type === 'combobox') out.push({ name, kind: 'dropdown', value: Array.isArray(val) ? (val[0] || '') : String(val || ''), options });
+          else out.push({ name, kind: 'optionlist', multiSelect: !!w.multipleSelection, value: Array.isArray(val) ? val.map(String) : (val ? [String(val)] : []), options });
+        }
+      }
+      return out;
+    }
     const WARN_PDF_BYTES = 25 * 1024 * 1024;
     const MAX_SCAN_DIMENSION = 2400;
 
@@ -2148,7 +2262,12 @@
             catch (e) { showStorageWarning(`Could not save ${file.name} on this device (${e.message || 'quota'}).`); }
           }
           let fieldsFound = 0;
-          if (window.PDFLib) {
+          if (rawBytes.byteLength > LIGHT_INSPECT_BYTES) {
+            // Large PDF: pdf-lib would build a second full copy of the whole file in memory just to
+            // read its details, on top of the copy pdf.js holds (this tipped phones over). pdf.js
+            // already has the file open, so read the details from there instead.
+            fieldsFound = await inspectWithPdfJs(newDoc, pdfProxy);
+          } else if (window.PDFLib) {
             try {
               const libDoc = await PDFLib.PDFDocument.load(rawBytes, { ignoreEncryption: true });
               newDoc.metadata = { title: libDoc.getTitle() || '', author: libDoc.getAuthor() || '', subject: libDoc.getSubject() || '', creator: libDoc.getCreator() || '', producer: libDoc.getProducer() || '', keywords: libDoc.getKeywords() || '' };
