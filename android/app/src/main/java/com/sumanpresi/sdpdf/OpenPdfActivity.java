@@ -65,6 +65,15 @@ public class OpenPdfActivity extends Activity {
                 if (u != null && !sources.contains(u)) sources.add(u);
             }
         }
+        // Only files another app lends us (content://). A file:// path or a link back into SD-PDF's
+        // own storage could make SD-PDF read its private files on another app's behalf.
+        for (int i = sources.size() - 1; i >= 0; i--) {
+            Uri u = sources.get(i);
+            if (!acceptableSource(u.getScheme(), u.getAuthority(), getPackageName())) {
+                Log.w(TAG, "ignored a " + u.getScheme() + " link");
+                sources.remove(i);
+            }
+        }
         // Diagnostics (adb logcat -s SdPdfOpen): what arrived, without file contents or full paths.
         Log.i(TAG, "intent action=" + (in == null ? null : in.getAction()) + " type=" + (in == null ? null : in.getType())
                 + " uris=" + sources.size() + " from=" + getCallingPackageSafe());
@@ -301,6 +310,14 @@ public class OpenPdfActivity extends Activity {
                 if (many != null) for (Uri u : many) if (u != null && !sources.contains(u)) sources.add(u);
             }
         } catch (RuntimeException ignored) { }
+    }
+
+    /** True for a file lent by another app (content://), false for file:// paths and SD-PDF's own files. */
+    static boolean acceptableSource(String scheme, String authority, String ownPackage) {
+        if (!"content".equalsIgnoreCase(scheme) || authority == null || authority.isEmpty()) return false;
+        String a = authority.toLowerCase(java.util.Locale.ROOT), own = ownPackage.toLowerCase(java.util.Locale.ROOT);
+        for (String part : a.split(";")) if (part.equals(own) || part.startsWith(own + ".")) return false;
+        return true;
     }
 
     private static String safeName(String n) {

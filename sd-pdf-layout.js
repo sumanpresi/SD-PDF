@@ -241,7 +241,15 @@
     }
   }
   function scheduleReserveQt() { if (!qtReserveRaf) qtReserveRaf = requestAnimationFrame(reserveQt); }
-  window.addEventListener('resize', scheduleReserveQt);
+  // The bar slides to its new place (CSS transition) when the screen changes size, e.g. unfolding a
+  // Galaxy Z Fold. Measured mid-slide it still looked like the phone layout, so no space was kept and
+  // the tools covered the page until the app was reopened. Measure again once it has arrived.
+  let qtSettleTimer = 0;
+  window.addEventListener('resize', () => { scheduleReserveQt(); clearTimeout(qtSettleTimer); qtSettleTimer = setTimeout(scheduleReserveQt, 450); });
+  try {
+    const watchSlide = () => { const b = $('floating-quick-tools'); if (b && !b.dataset.plSlide) { b.dataset.plSlide = '1'; b.addEventListener('transitionend', (e) => { if (e.target === b) scheduleReserveQt(); }); } };
+    watchSlide(); document.addEventListener('DOMContentLoaded', watchSlide);
+  } catch (e) {}
   try {
     const mo = new MutationObserver(scheduleReserveQt);
     mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -516,7 +524,10 @@
   #qt-dock-sep{width:24px;height:1px;background:#e2e8f0;margin:4px 0;flex:none}
   #floating-quick-tools{max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
   #floating-quick-tools::-webkit-scrollbar{display:none}
-  html.lay-compact #floating-quick-tools{top:10px;left:8px}
+  /* Phones: the folded tools sit at the top-right of the page area. At the left they covered the start
+     of every page's first lines (headings, the SD-PDF logo on the welcome page). */
+  html.lay-compact #floating-quick-tools{top:10px;left:auto;right:10px}
+  html.lay-compact body.pl-cmt-open #floating-quick-tools{right:auto}
 
   /* Short windows: landscape cover screen, small pop-up windows */
   html.lay-short body>header .h-12{height:40px}

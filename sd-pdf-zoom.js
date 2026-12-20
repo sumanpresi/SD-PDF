@@ -62,7 +62,7 @@
   const snapKey = (pageObj) => pageObj.sourcePdfDocId + ':' + pageObj.sourcePageNumber;
   function showSnapshot(pageObj, slotEl) {
     const src = snapCache.get(snapKey(pageObj));
-    if (!src || slotEl.querySelector('canvas')) return false;
+    if (!src || !src.width || slotEl.querySelector('canvas')) return false;   // width 0: let go to save memory
     const c = document.createElement('canvas');
     c.width = src.width; c.height = src.height; c.className = src.className;
     c.getContext('2d').drawImage(src, 0, 0);
@@ -73,8 +73,12 @@
     const cv = slotEl.querySelector('canvas');
     if (!cv) return;
     snapCache.delete(snapKey(pageObj)); snapCache.set(snapKey(pageObj), cv);
-    while (snapCache.size > 40) snapCache.delete(snapCache.keys().next().value);
+    // Each kept picture is up to ~20 MB, and these stay in memory even after the page is gone:
+    // keep only the few needed to redraw the screen without flicker (was 40, about 800 MB).
+    while (snapCache.size > SNAP_KEEP) snapCache.delete(snapCache.keys().next().value);
+    if (window.sdpdfCanvasBudget) window.sdpdfCanvasBudget.schedule();
   }
+  const SNAP_KEEP = isTouch ? 6 : 12;
   renderPdfJsPageIntoSlot = async function (doc, pageObj, slotEl, scale) {
     if (pageObj && pageObj.sourcePdfDocId && slotEl && !slotEl.dataset.renderedScale) showSnapshot(pageObj, slotEl);   // instantly, before any waiting
     let s = scale;
