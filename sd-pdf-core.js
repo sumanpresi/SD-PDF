@@ -1826,15 +1826,43 @@
         });
       } else if (state.activePanel === 'combine') {
         titleEl.textContent = 'Combine / Merge PDFs';
-        body.innerHTML = `<p class="text-xs text-slate-600">Combines selected PDFs into a standalone binary PDF (filled AcroForm appearances are flattened into merged pages so values are never lost).</p><div id="merge-doc-checks" class="space-y-1.5">${state.docs.map(d => `<label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs cursor-pointer"><input type="checkbox" class="merge-chk accent-indigo-600" value="${d.id}" ${d.id === doc.id ? 'checked' : ''} /><div class="min-w-0 flex-1"><div class="font-semibold text-slate-800 truncate">${escapeHtml(d.name)}</div><div class="text-[10px] text-slate-500">${d.pages.length}p</div></div></label>`).join('')}</div><button id="btn-merge-execute" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm">Combine into Standalone PDF</button><button id="btn-merge-upload" class="w-full py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs">+ Add Local PDF / Image</button>`;
+        const picked = combineSelection(doc);
+        const rows = [...picked.map(id => state.docs.find(d => d.id === id)), ...state.docs.filter(d => !picked.includes(d.id))];
+        body.innerHTML = `<p class="text-xs text-slate-600">Add your files, or tick documents that are already open. They are joined in the order you tick them. Filled form values are kept as part of the page.</p><button id="btn-merge-upload" class="w-full py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs">+ Add PDFs / Images</button><div id="merge-doc-checks" class="space-y-1.5">${rows.map(d => `<label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs cursor-pointer"><input type="checkbox" class="merge-chk accent-indigo-600" value="${d.id}" ${picked.includes(d.id) ? 'checked' : ''} /><div class="min-w-0 flex-1"><div class="font-semibold text-slate-800 truncate">${escapeHtml(d.name)}</div><div class="text-[10px] text-slate-500">${d.pages.length}p</div></div><span data-merge-pos="${d.id}" class="text-xs font-bold text-indigo-600"></span></label>`).join('')}</div><button id="btn-merge-execute" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm disabled:opacity-50"></button>`;
+        const runBtn = document.getElementById('btn-merge-execute');
+        const paintOrder = () => {
+          body.querySelectorAll('[data-merge-pos]').forEach(el => { const n = combinePick.ids.indexOf(el.dataset.mergePos); el.textContent = n < 0 ? '' : String(n + 1); });
+          runBtn.textContent = combinePick.ids.length < 2 ? 'Combine PDFs' : `Combine ${combinePick.ids.length} PDFs`;
+        };
+        paintOrder();
+        body.querySelectorAll('.merge-chk').forEach(c => c.addEventListener('change', () => {
+          combinePick.ids = combinePick.ids.filter(id => id !== c.value);
+          if (c.checked) combinePick.ids.push(c.value);
+          combinePick.touched = true;
+          paintOrder();
+        }));
         document.getElementById('btn-merge-upload').addEventListener('click', () => document.getElementById('file-merge-input').click());
-        document.getElementById('btn-merge-execute').addEventListener('click', async () => {
-          const ids = Array.from(body.querySelectorAll('.merge-chk:checked')).map(c => c.value);
-          if (ids.length < 2) { showToast('Select at least 2 documents to combine', 'error'); return; }
-          const combinedPages = [];
-          ids.forEach(id => { const d = state.docs.find(x => x.id === id); if (d) d.pages.forEach(p => combinedPages.push(JSON.parse(JSON.stringify(p)))); });
-          const tempDoc = { id: uid('doc-merged'), name: `Combined_${ids.length}_Files.pdf`, metadata: { title: `Combined ${ids.length} Files`, creator: 'SD-PDF' }, comments: [], pages: combinedPages };
-          await materializeAndOpenBinaryPdf(tempDoc, `Combined ${combinedPages.length} pages`);
+        runBtn.addEventListener('click', async () => {
+          const docs = combinePick.ids.map(id => state.docs.find(d => d.id === id)).filter(Boolean);
+          if (docs.length < 2) { showToast('Select at least 2 documents to combine', 'error'); return; }
+          runBtn.disabled = true;
+          try {
+            // Saved PDFs are read back in the background after start-up: wait for the ones needed here,
+            // otherwise their pages would be written as plain text instead of the real page.
+            for (const d of docs) {
+              await loadSavedPdf(d);
+              if (d.pages.some(p => p.sourcePdfDocId && !rawBytesRegistry[p.sourcePdfDocId])) { showToast(`Could not read ${d.name} from this device. Open the file again, then combine.`, 'error'); return; }
+            }
+            const combinedPages = [];
+            docs.forEach(d => d.pages.forEach(p => combinedPages.push(JSON.parse(JSON.stringify(p)))));
+            const tempDoc = { id: uid('doc-merged'), name: `Combined_${docs.length}_Files.pdf`, metadata: { title: `Combined ${docs.length} Files`, creator: 'SD-PDF' }, comments: [], pages: combinedPages };
+            await materializeAndOpenBinaryPdf(tempDoc, `Combined ${combinedPages.length} pages`);
+            if (state.docs.some(d => d.id === tempDoc.id)) {
+              combinePick.ids = []; combinePick.touched = false;
+              if (window.innerWidth < 768) state.activePanel = null;   // the panel covers the page on phones: show the result
+              renderReaderHeader(); renderToolPanel(); renderBottomNav();
+            }
+          } finally { runBtn.disabled = false; }
         });
       } else if (state.activePanel === 'compress') {
         titleEl.textContent = 'Compress PDF';
@@ -1892,6 +1920,15 @@
     // =========================================================================
     // MATERIALIZE MERGED / EXTRACTED / REDACTED DOCS + HONEST PERSISTENCE STATUS
     // =========================================================================
+    // Combine PDFs: the ticked documents, in joining order. Kept outside the panel because every
+    // added file redraws it. Until the user picks something, their open PDF is ticked (not a sample).
+    const combinePick = { ids: [], touched: false };
+    function combineSelection(activeDoc) {
+      if (!combinePick.touched) combinePick.ids = activeDoc && activeDoc.type === 'pdf-binary' ? [activeDoc.id] : [];
+      combinePick.ids = combinePick.ids.filter(id => state.docs.some(d => d.id === id));
+      return combinePick.ids;
+    }
+
     async function materializeAndOpenBinaryPdf(tempDoc, toastPrefix) {
       showToast('Building standalone binary PDF...');
       try {
@@ -2767,8 +2804,16 @@
 
     document.getElementById('file-open-input').addEventListener('change', (e) => { if (e.target.files[0]) handleLocalPdfUpload(e.target.files[0]); e.target.value = ''; });
     document.getElementById('file-merge-input').addEventListener('change', async (e) => {
-      for (const f of Array.from(e.target.files || [])) { if (f.type.startsWith('image/')) await handleScanImageUpload(f); else await handleLocalPdfUpload(f); }
+      const files = Array.from(e.target.files || []);
       e.target.value = '';
+      if (!files.length) return;
+      combineSelection(getActiveDoc()); combinePick.touched = true;
+      for (const f of files) {
+        const before = new Set(state.docs.map(d => d.id));
+        if (f.type.startsWith('image/')) await handleScanImageUpload(f); else await handleLocalPdfUpload(f);
+        state.docs.forEach(d => { if (!before.has(d.id)) combinePick.ids.push(d.id); });   // files just added are ticked
+      }
+      renderToolPanel();
     });
     document.getElementById('file-scan-input').addEventListener('change', (e) => { if (e.target.files[0]) handleScanImageUpload(e.target.files[0]); e.target.value = ''; });
 
